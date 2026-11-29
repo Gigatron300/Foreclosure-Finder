@@ -31,9 +31,9 @@ const NUMBER_FIELDS = ['debt', 'zestimate', 'worstCaseDebt', 'renoOverride', 'of
 // reordered and hidden; team-made ("custom") columns can also be deleted.
 // Address always comes first. "Why we passed" is not here: it shows on Pass only.
 const BUILTIN_COLUMNS = [
-  ['address', false], ['time', false], ['assigned', false], ['visits', false], ['sheriff', false], ['upset', true],
+  ['address', false], ['time', false], ['latest', false], ['assigned', false], ['visits', false], ['sheriff', false], ['upset', true],
   ['debt', false], ['zest', false], ['margin', false], ['offer', false], ['profit', false],
-  ['acq', false], ['stage', false], ['lien', false], ['docket', true], ['court', false],
+  ['acq', false], ['stage', false], ['lien', false], ['court', false],
   ['logged', false], ['signoff', false], ['comments', false]
 ];
 const BUILTIN_IDS = new Set(BUILTIN_COLUMNS.map(([id]) => id));
@@ -491,6 +491,10 @@ function courtSummary(c, auto) {
     latestActionDate: String(c.courtLatestActionDate || (last && (last.filedDate || last.entryDate)) || '').trim(),
     latestActionText: c.courtLatestActionText || '',
     actionCount: c.courtCaseActionCount || actions.length || 0,
+    history: actions.slice(-40).reverse().map(a => ({
+      date: String((a && (a.filedDate || a.entryDate)) || '').trim(),
+      text: String((a && a.docketText) || '').trim()
+    })).filter(a => a.text),
     actionChanged: !!c.courtActionChanged
   };
 }
