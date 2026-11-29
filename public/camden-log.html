@@ -397,6 +397,31 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .court details { margin-top: 8px; }
 .court details summary { cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--accent-ink); }
 .court .dk-list { margin-top: 6px; max-height: 320px; overflow-y: auto; }
+/* Follow-up flag: red GO BACK, amber TO VISIT, plus a stripe on the row */
+.flag-pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.03em; color: #fff; white-space: nowrap; }
+.flag-pill.back { background: #c62828; }
+.flag-pill.first { background: #d98a00; }
+.flag-pill.overdue { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px currentColor; }
+.flag-pill.back.overdue { background: #8e0000; color: #8e0000; }
+.flag-pill.back.overdue > * , .flag-pill.first.overdue > * { color: #fff; }
+.flag-pill.first.overdue { background: #9a5a00; color: #9a5a00; }
+.flag-pill .fdate { font-weight: 700; opacity: 0.95; color: #fff; }
+.flag-cell { display: inline-flex; align-items: center; gap: 6px; }
+.flag-cell .avatar { width: 20px; height: 20px; font-size: 8.5px; }
+.board tr.flag-back td.addr { box-shadow: inset 4px 0 0 #c62828; }
+.board tr.flag-first td.addr { box-shadow: inset 4px 0 0 #d98a00; }
+.flag-kinds { display: flex; gap: 6px; margin-bottom: 8px; }
+.flag-kinds button { flex: 1; border: 2px solid var(--hairline); background: var(--surface); border-radius: 8px; padding: 6px; cursor: pointer; font-weight: 800; font-size: 12px; letter-spacing: 0.03em; }
+.flag-kinds button.on.back { border-color: #c62828; color: #c62828; background: rgba(198,40,40,0.08); }
+.flag-kinds button.on.first { border-color: #d98a00; color: #9a5a00; background: rgba(217,138,0,0.10); }
+.flag-form { display: flex; flex-direction: column; gap: 8px; }
+.flag-form .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.flag-form input { padding: 6px 8px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface); }
+.flag-form input[type=date] { width: 150px; }
+.flag-form input.fnote { width: 100%; }
+.flag-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 13px; }
+.flag-banner.back { background: rgba(198,40,40,0.08); border: 1px solid rgba(198,40,40,0.35); }
+.flag-banner.first { background: rgba(217,138,0,0.10); border: 1px solid rgba(217,138,0,0.4); }
 .tab-sep { width: 1px; background: var(--hairline); margin: 8px 6px; flex: 0 0 auto; }
 .tab.visit .count { background: var(--accent-soft); color: var(--accent-ink); }
 .btn.visited { background: var(--good-soft); color: var(--good); border-color: transparent; }
@@ -497,6 +522,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       <option value="mine">Logged by me</option>
       <option value="court">Court activity flagged</option>
       <option value="sheriff">On sheriff sale</option>
+      <option value="flag">Go back / to visit flagged</option>
     </select>
     <span class="sort-note" id="sortNote"></span>
     <span class="shown" id="shown"></span>
@@ -725,6 +751,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   const BUILTINS = {
     address: { label: "Address", cls: "addr", get: p => p.address, html: p => esc(p.address) + '<span class="open-hint">Open ›</span>' },
     time: { label: "Stage", cls: "trunc", get: p => p.timeSensitivity, html: p => esc(p.timeSensitivity) || addHint(), edit: { kind: "text", field: "timeSensitivity" } },
+    goback: { label: "Follow-up", get: p => p.goBack ? (p.goBack.due || "9999-12-31") : null, html: p => flagCell(p), edit: { kind: "goback" } },
     latest: { label: "Latest note", cls: "note", get: p => { const c = recentComments(p)[0]; return c ? c.at : null; }, html: p => latestNoteCell(p), edit: { kind: "note" } },
     visits: { label: "Visited", get: p => { const v = latestVisit(p); return v ? v.date : null; }, html: p => visitsCell(p), edit: { kind: "visits" } },
     assigned: { label: "Assigned to", get: p => (p.assignedTo || []).join(","), html: p => people(p.assignedTo), edit: { kind: "person", field: "assignedTo" } },
@@ -806,6 +833,70 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     const c = recentComments(p)[0];
     if (!c) return addHint();
     return '<span class="note-cell">' + avatar(c.author) + '<span class="when">' + esc(shortWhen(c.at)) + '</span><span class="txt">' + esc(noteText(c)) + "</span></span>";
+  }
+  // Follow-up flag: { kind: "back" | "first", by: [], due: "YYYY-MM-DD", note }
+  const FLAG_LABEL = { back: "GO BACK", first: "TO VISIT" };
+  function flagOverdue(g) { return !!(g && g.due && g.due < todayYmd()); }
+  function flagPill(g) {
+    const k = g.kind === "first" ? "first" : "back";
+    return '<span class="flag-pill ' + k + (flagOverdue(g) ? " overdue" : "") + '"><span>' + FLAG_LABEL[k] + "</span>" +
+      (g.due ? '<span class="fdate">· ' + esc(ymd(g.due).replace(/\/\d{4}$/, "")) + "</span>" : "") + "</span>";
+  }
+  function flagCell(p) {
+    const g = p.goBack;
+    if (!g) return addHint();
+    return '<span class="flag-cell">' + flagPill(g) + (g.by || []).map(u => avatar(u)).join("") + "</span>";
+  }
+  function flagTitle(g) {
+    if (!g) return "";
+    return FLAG_LABEL[g.kind === "first" ? "first" : "back"] + ((g.by || []).length ? " — " + g.by.join(", ") : "") +
+      (g.due ? " by " + ymd(g.due) + (flagOverdue(g) ? " (overdue)" : "") : "") + (g.note ? "\n" + g.note : "");
+  }
+  // The flag editor, used from the table cell and from the property panel.
+  function fillFlagPop(el, p) {
+    const g = p.goBack || {};
+    const st = { kind: g.kind === "first" ? "first" : (p.goBack ? "back" : ((p.visits || []).length ? "back" : "first")), by: new Set(g.by || []), due: g.due || "", note: g.note || "" };
+    const draw = () => {
+      el.innerHTML = '<div class="flag-form">' +
+        '<div class="flag-kinds"><button class="back' + (st.kind === "back" ? " on" : "") + '" data-fkind="back">GO BACK</button><button class="first' + (st.kind === "first" ? " on" : "") + '" data-fkind="first">TO VISIT</button></div>' +
+        '<div class="row"><span style="font-size:12px;color:var(--ink-3)">Who</span><span class="people-inline">' + data.users.map(u => '<button class="' + (st.by.has(u) ? "on" : "") + '" data-fby="' + u + '">' + avatar(u) + esc(u) + "</button>").join("") + "</span></div>" +
+        '<div class="row"><span style="font-size:12px;color:var(--ink-3)">By</span><input type="date" id="fgDue" value="' + esc(st.due) + '"></div>' +
+        '<input class="fnote" id="fgNote" placeholder="Note (optional): owner home after 5, bring offer…" value="' + esc(st.note) + '">' +
+        '<div class="bar">' + (p.goBack ? '<button class="linkish" data-fclear style="color:var(--crit)">Clear flag</button>' : "<span></span>") +
+        '<button class="btn small primary" data-fsave>' + (p.goBack ? "Update" : "Flag it") + "</button></div>" +
+        '<div class="hint">Flagged people get it on their To-visit tab. Logging a visit clears it.</div></div>';
+    };
+    draw();
+    el.addEventListener("click", e => {
+      const k = e.target.closest("[data-fkind]");
+      if (k) { st.kind = k.dataset.fkind; st.due = el.querySelector("#fgDue").value; st.note = el.querySelector("#fgNote").value; draw(); return; }
+      const b = e.target.closest("[data-fby]");
+      if (b) { const u = b.dataset.fby; st.by.has(u) ? st.by.delete(u) : st.by.add(u); b.classList.toggle("on"); return; }
+      if (e.target.closest("[data-fsave]")) {
+        const body = { goBack: { kind: st.kind, by: Array.from(st.by), due: el.querySelector("#fgDue").value || null, note: el.querySelector("#fgNote").value } };
+        closePop();
+        patch(p.id, body).then(np => { if (np) toast(FLAG_LABEL[st.kind] + " flagged" + (body.goBack.by.length ? " for " + body.goBack.by.join(", ") : "")); });
+        return;
+      }
+      if (e.target.closest("[data-fclear]")) { closePop(); patch(p.id, { goBack: null }).then(np => { if (np) toast("Flag cleared"); }); }
+    });
+    el.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "fgNote") el.querySelector("[data-fsave]").click(); });
+  }
+  function openFlagPopAt(anchor, p) {
+    closePop();
+    if (!needMe()) return;
+    const el = document.createElement("div");
+    el.className = "pop";
+    el.style.maxWidth = "360px";
+    fillFlagPop(el, p);
+    document.body.appendChild(el);
+    const r = anchor.getBoundingClientRect();
+    el.style.minWidth = "300px";
+    el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8)) + "px";
+    const below = r.bottom + 4;
+    el.style.top = (below + el.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - el.offsetHeight - 4) : below) + "px";
+    anchor.classList.add("editing");
+    pop = { el, td: anchor };
   }
   function addHint() { return '<span class="add-hint">+</span>'; }
   function people(list) {
@@ -900,7 +991,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (!q) return true;
     const custom = Object.values(p.custom || {}).map(v => Array.isArray(v) ? v.join(" ") : String(v));
     const hay = [p.address, p.timeSensitivity, p.lienType, p.passReason, p.visitDate, p.sheriffSaleDate, p.docket,
-      (p.assignedTo || []).join(" "), (p.visits || []).map(v => (v.by || "") + " " + (v.note || "")).join(" "), p.court && p.court.docket, p.court && p.court.defendant]
+      (p.assignedTo || []).join(" "), (p.visits || []).map(v => (v.by || "") + " " + (v.note || "")).join(" "), p.goBack ? FLAG_LABEL[p.goBack.kind === "first" ? "first" : "back"] + " " + (p.goBack.note || "") : "", p.court && p.court.docket, p.court && p.court.defendant]
       .concat(custom, (p.comments || []).map(c => c.text)).join(" ").toLowerCase();
     return q.split(/\s+/).every(w => hay.includes(w));
   }
@@ -909,6 +1000,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (f === "mine") return me && p.loggedBy === me.user;
     if (f === "court") return !!(p.court && p.court.actionChanged);
     if (f === "sheriff") return !!p.sheriffAuto;
+    if (f === "flag") return !!p.goBack;
     return true;
   }
   function filtered(view) {
@@ -931,6 +1023,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
   // Full text on hover for columns that cut text off.
   function cellTitle(c, p) {
+    if (c.key === "goback") return p.goBack ? ' title="' + esc(flagTitle(p.goBack)) + '"' : "";
     if (c.key === "latest") { const n = recentComments(p)[0]; return n ? ' title="' + esc((n.author === "Imported" ? "Excel" : n.author) + " · " + fmtWhen(n.at) + "\n" + noteText(n)) + '"' : ""; }
     if (!/trunc|addr/.test(c.cls || "") && !colWidths[c.key]) return "";
     const v = c.get(p);
@@ -972,7 +1065,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       (c.key === s.key ? '<span class="arrow">' + (s.dir > 0 ? "▲" : "▼") + "</span>" : "") +
       '<span class="col-resize" data-resize="' + c.key + '" title="Drag to resize · double-click to fit"></span></th>').join("") +
       "</tr></thead><tbody>" + rows.map(p =>
-        '<tr data-id="' + p.id + '"' + (p.id === openId ? ' class="open"' : "") + (canEdit ? ' draggable="true"' : "") + ">" + cols.map((c, ci) =>
+        '<tr data-id="' + p.id + '"' + ((p.id === openId || p.goBack) ? ' class="' + (p.id === openId ? "open " : "") + (p.goBack ? (p.goBack.kind === "first" ? "flag-first" : "flag-back") : "") + '"' : "") + (canEdit ? ' draggable="true"' : "") + ">" + cols.map((c, ci) =>
           '<td class="' + (c.cls || "") + (colWidths[c.key] ? " sized" : "") + '"' + widthAttr(c.key) + cellTitle(c, p) + (c.edit && canEdit ? ' data-edit="' + c.key + '"' : "") + ">" +
           (ci === 0 && canEdit ? '<span class="drag-handle" title="' + (canDragRows ? "Drag up or down to reorder, or onto a tab to move it" : "Drag onto a tab to move it (reordering works in manual order)") + '">⋮⋮</span>' : "") +
           c.html(p) + "</td>").join("") + "</tr>"
@@ -1138,7 +1231,14 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
         '<div class="meta-row"><span>Assigned to</span><span class="people-inline">' + data.users.map(u =>
           '<button class="' + ((p.assignedTo || []).includes(u) ? "on" : "") + '" data-assign="' + u + '">' + avatar(u) + esc(u) + "</button>").join("") + "</span>" +
           "</div>" +
-        '<div class="section"><h3>Visits (' + (p.visits || []).length + ")</h3>" + visitListHtml(p) + visitFormHtml("dv") + "</div>" +
+        '<div class="section"><h3>Visits (' + (p.visits || []).length + ")</h3>" +
+          (p.goBack
+            ? '<div class="flag-banner ' + (p.goBack.kind === "first" ? "first" : "back") + '">' + flagPill(p.goBack) +
+              ((p.goBack.by || []).length ? "<span>" + p.goBack.by.map(u => avatar(u)).join("") + "</span>" : "") +
+              (p.goBack.note ? '<span style="color:var(--ink-2)">' + esc(p.goBack.note) + "</span>" : "") +
+              '<button class="linkish" data-flagedit style="margin-left:auto">Edit</button></div>'
+            : '<div style="margin-bottom:8px"><button class="btn small" data-flagedit>🚩 Flag GO BACK / TO VISIT</button></div>') +
+          visitListHtml(p) + visitFormHtml("dv") + "</div>" +
         (p.stage === "pass" ? '<div class="section">' + textField(p, "passReason", "Why we passed", { area: true, wide: true }) + "</div>" : "") +
         '<div class="section"><h3>Comments' + (top.length ? " (" + (p.comments || []).length + ")" : "") + "</h3>" +
           '<div class="composer"><textarea id="newComment" placeholder="' + (me ? "Write an update…" : "Pick who you are to comment") + '"></textarea><div class="bar"><button class="btn primary small" id="postComment">Post</button></div></div>' +
@@ -1263,6 +1363,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     const cur = edit.custom ? (p.custom || {})[edit.custom] : p[edit.field];
 
     if (edit.kind === "checkbox") { saveCell(p.id, edit, !cur); return; }
+    if (edit.kind === "goback") { openFlagPopAt(td, p); return; }
 
     const el = document.createElement("div");
     el.className = "pop";
@@ -1850,6 +1951,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       if (t.closest("#drawerClose")) return closeDrawer();
       if (t.closest("#toggleComments")) { commentsExpanded = !commentsExpanded; renderDrawer(); return; }
       const p = prop(openId); if (!p) return;
+      const fe = t.closest("[data-flagedit]");
+      if (fe) { openFlagPopAt(fe, p); return; }
       const vb = t.closest("[data-vby]");
       if (vb) { visitBy = vb.dataset.vby; drawer.querySelectorAll("[data-vby]").forEach(b => b.classList.toggle("on", b === vb)); return; }
       if (t.closest("[data-addvisit]")) {

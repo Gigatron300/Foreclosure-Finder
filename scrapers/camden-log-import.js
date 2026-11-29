@@ -3,7 +3,7 @@
 // moved column still imports. Formula cells import their last calculated value.
 
 const ExcelJS = require('exceljs');
-const { blankProperty, cleanNumber, streetKey, newId, migrateVisits } = require('./camden-log');
+const { blankProperty, cleanNumber, streetKey, newId, migrateVisits, migrateGoBack } = require('./camden-log');
 
 // Workbook tab -> log table. Earlier tabs win when the same address is on two tabs.
 const SHEETS = [
@@ -178,6 +178,8 @@ async function importWorkbook(buffer, { existing = [], importedBy = 'Imported' }
         p.comments.push({ id: newId(), author: importedBy, at: now, text: `${label} (from Excel): ${body}`, parentId: null });
       }
       p.history.push({ at: now, by: importedBy, text: `Imported from the Excel "${sheetName}" tab` });
+      // "[GO BACK]" in Visit Notes becomes the red GO BACK flag.
+      if (finalStage !== 'pass') { delete p.goBack; migrateGoBack(p); } else p.goBack = null;
       added.push(p);
     });
   }

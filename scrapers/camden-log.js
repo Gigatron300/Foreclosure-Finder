@@ -31,7 +31,7 @@ const NUMBER_FIELDS = ['debt', 'zestimate', 'worstCaseDebt', 'renoOverride', 'of
 // reordered and hidden; team-made ("custom") columns can also be deleted.
 // Address always comes first. "Why we passed" is not here: it shows on Pass only.
 const BUILTIN_COLUMNS = [
-  ['address', false], ['time', false], ['latest', false], ['assigned', false], ['visits', false], ['sheriff', false], ['upset', true],
+  ['address', false], ['goback', false], ['time', false], ['latest', false], ['assigned', false], ['visits', false], ['sheriff', false], ['upset', true],
   ['debt', false], ['zest', false], ['margin', false], ['offer', false], ['profit', false],
   ['acq', false], ['stage', false], ['lien', false], ['court', false],
   ['logged', false], ['signoff', false], ['comments', false]
@@ -142,6 +142,55 @@ function parseVisitText(text, users) {
   return { by, date, note: leftover ? s : '' };
 }
 
+// Reads a GO BACK flag out of old Excel visit notes: "[GO BACK] 12/30/2026",
+// "BC GOING BACK 11/29", "Biagio go back" -> kind "back" (red GO BACK).
+// "Need to go", "BC GOING 11/29", "not visited" -> kind "first" (amber TO VISIT).
+// A date only counts when it directly follows the GO / GOING / GO BACK words.
+const GO_BACK_RE = /\bGO(?:ING)?\s*BACK\b/i;
+const FIRST_VISIT_RE = /\bNEED\s+TO\s+(?:GO|VISIT)\b|\bNOT\s+VISITED\b|\bGOING\b/i;
+const FLAG_KINDS = ['back', 'first'];
+function goBackFromText(text, at) {
+  const s = String(text || '');
+  const kind = GO_BACK_RE.test(s) ? 'back' : FIRST_VISIT_RE.test(s) ? 'first' : null;
+  if (!kind) return null;
+  // "BC visited ... gig going 10.25": already visited, so not a first visit.
+  if (kind === 'first' && /\bVISITED\b/i.test(s) && !/\bNOT\s+VISITED\b/i.test(s)) return null;
+  const up = s.toUpperCase();
+  const by = new Set((up.match(/\b(GC|BC|GL)\b/g) || []));
+  for (const [nick, u] of Object.entries(NICKNAMES)) if (up.includes(nick)) by.add(u);
+  let due = null;
+  const m = s.match(/\bGO(?:ING)?(?:\s*BACK)?\]?\s*(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i);
+  if (m) {
+    let y = m[3] ? Number(m[3]) : 2026;
+    if (y < 100) y += 2000;
+    const mo = Number(m[1]), d = Number(m[2]);
+    if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) due = y + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+  return { kind, by: Array.from(by), due, note: s.trim().slice(0, 300), setBy: 'Imported', setAt: at || new Date().toISOString() };
+}
+// One-time: turn an imported "GO BACK" visit note into the flag (and put the
+// named people on their To-visit lists).
+function migrateGoBack(p) {
+  if ('goBack' in p) return;
+  p.goBack = null;
+  if (p.stage === 'pass') return;
+  const note = (p.comments || []).find(c => c.author === 'Imported' && /^Visit notes \(from Excel\):/.test(c.text || '') &&
+    (GO_BACK_RE.test(c.text) || FIRST_VISIT_RE.test(c.text)));
+  if (!note) return;
+  const g = goBackFromText(String(note.text).replace(/^Visit notes \(from Excel\):\s*/, ''), note.at);
+  if (!g) return;
+  if (g.kind === 'first' && (p.visits || []).length) return; // someone has already been
+  p.goBack = g;
+  p.assignedTo = Array.from(new Set((p.assignedTo || []).concat(g.by)));
+}
+function clearGoBack(p, by, why) {
+  if (!p.goBack) return false;
+  const label = p.goBack.kind === 'first' ? 'TO VISIT' : 'GO BACK';
+  p.goBack = null;
+  addHistory(p, by, label + ' cleared' + (why ? ' (' + why + ')' : ''));
+  return true;
+}
+
 // Moves an old visitDate string into the visits list (stable id so it can be removed).
 function migrateVisits(p) {
   if (Array.isArray(p.visits)) return;
@@ -200,6 +249,7 @@ function blankProperty(fields = {}) {
     lienType: '', pursue: '', docket: '',
     assignedTo: [],
     visits: [], // [{ id, by, date: 'YYYY-MM-DD', note, loggedBy, at }]
+    goBack: null, // { by: ['BC'], due: 'YYYY-MM-DD' | null, note, setBy, setAt } — the red GO BACK flag
     custom: {},
     oneDriveLink: '', visitDate: '',
     sheriffSaleDate: '', upsetPrice: null,
@@ -256,7 +306,7 @@ class CamdenLogStore {
     data.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
     data.properties = data.properties || {};
     data.columns = normalizeColumns(data.columns);
-    for (const p of Object.values(data.properties)) migrateVisits(p);
+    for (const p of Object.values(data.properties)) { migrateVisits(p); migrateGoBack(p); }
     return data;
   }
 
@@ -328,12 +378,34 @@ function applyPatch(p, patch, by, ctx = {}) {
   }
   // "✓ Visited" on a To-visit list: stamp the visit and take it off that person's list.
   p.visits = Array.isArray(p.visits) ? p.visits : [];
+  if ('goBack' in patch) {
+    if (!patch.goBack) {
+      if (clearGoBack(p, by)) changed.push('goBack');
+    } else if (typeof patch.goBack === 'object') {
+      const people = Array.from(new Set((Array.isArray(patch.goBack.by) ? patch.goBack.by : [])
+        .map(u => String(u).toUpperCase()).filter(u => users.includes(u))));
+      const due = patch.goBack.due ? String(patch.goBack.due) : null;
+      if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return 'GO BACK date must be a date';
+      const note = cleanText(patch.goBack.note, 300);
+      const kind = FLAG_KINDS.includes(patch.goBack.kind) ? patch.goBack.kind : 'back';
+      const label = kind === 'first' ? 'TO VISIT' : 'GO BACK';
+      const was = p.goBack;
+      p.goBack = { kind, by: people, due, note, setBy: by, setAt: new Date().toISOString() };
+      // Whoever should go gets it on their To-visit list.
+      p.assignedTo = Array.from(new Set(p.assignedTo.concat(people)));
+      const [y, mo, d] = String(due || '').split('-');
+      addHistory(p, by, (was ? label + ' updated' : 'Flagged ' + label) + (people.length ? ' for ' + people.join(', ') : '') +
+        (due ? ' by ' + Number(mo) + '/' + Number(d) + '/' + y : '') + (note ? ' — ' + note : ''));
+      changed.push('goBack');
+    }
+  }
   if ('markVisited' in patch) {
     const who = String(patch.markVisited || '').toUpperCase();
     if (!users.includes(who)) return 'Unknown person';
     p.visits.push({ id: newId(), by: who, date: todayISO(), note: '', loggedBy: by, at: new Date().toISOString() });
     p.assignedTo = p.assignedTo.filter(u => u !== who);
     addHistory(p, by, `Visit logged: ${who} on ${shortDate()} (off the visit list)`);
+    clearGoBack(p, by, 'visit logged');
     changed.push('visits');
   }
   if (patch.addVisit && typeof patch.addVisit === 'object') {
@@ -345,6 +417,7 @@ function applyPatch(p, patch, by, ctx = {}) {
     p.visits.push({ id: newId(), by: who, date, note, loggedBy: by, at: new Date().toISOString() });
     const [y, mo, d] = date.split('-');
     addHistory(p, by, `Visit logged: ${who} on ${Number(mo)}/${Number(d)}/${y}${note ? ` — ${note}` : ''}`);
+    clearGoBack(p, by, 'visit logged');
     changed.push('visits');
   }
   if (patch.removeVisit) {
@@ -579,7 +652,7 @@ function syncSheriffListing(p, found) {
 
 module.exports = {
   buildSheriffMatcher, syncSheriffListing, docketKey, cleanListingStreet, migrateVisits,
-  SIGNOFF_STAGES, signOffGate,
+  SIGNOFF_STAGES, signOffGate, migrateGoBack, goBackFromText,
   STAGES, STAGE_NAMES, PURSUE_VALUES, DEFAULT_SETTINGS, CUSTOM_TYPES, MAX_CUSTOM_COLUMNS, normalizeColumns,
   CamdenLogStore, blankProperty, applyPatch, moveToStage, addHistory,
   cleanText, cleanNumber, cleanPct, streetKey, buildCaseMatcher, courtSummary, newId
