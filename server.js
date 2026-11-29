@@ -2149,7 +2149,7 @@ app.post('/api/camden/log/properties', requireTracker, async (req, res) => {
     const p = blankProperty({ loggedBy: req.tracker.user, loggedAt: now });
     const { stage: _stage, pursue: _pursue, comment: _comment, allowDuplicate: _dup, ...fields } = body;
     const ctxData = await camdenLogStore.read();
-    const err = applyPatch(p, fields, req.tracker.user, { users: TRACKER_USERS, columns: ctxData.columns, autoReview: false, signers: TRACKER_SIGNERS });
+    const err = applyPatch(p, fields, req.tracker.user, { users: TRACKER_USERS, columns: ctxData.columns, signers: TRACKER_SIGNERS });
     if (err) return res.status(400).json({ error: err });
     if (!p.address) return res.status(400).json({ error: 'Address is required' });
     if (CAMDEN_LOG_STAGES.includes(body.stage)) {
@@ -2159,10 +2159,7 @@ app.post('/api/camden/log/properties', requireTracker, async (req, res) => {
       if (gate.autoSign) { p.signedOffBy = req.tracker.user; p.signedOffAt = now; }
     }
     if (['Yes', 'Maybe'].includes(body.pursue)) p.pursue = body.pursue;
-    // Logged with Debt and Zestimate already known: it's ready for review.
-    const ready = p.stage === 'log' && p.debt != null && p.zestimate != null;
-    if (ready) p.stage = 'review';
-    addCamdenLogHistory(p, req.tracker.user, `Logged into ${CAMDEN_LOG_STAGE_NAMES[p.stage]}${ready ? ' (Debt and Zestimate filled in)' : ''}`);
+    addCamdenLogHistory(p, req.tracker.user, `Logged into ${CAMDEN_LOG_STAGE_NAMES[p.stage]}`);
     const firstComment = String(body.comment || '').trim();
     if (firstComment) p.comments.push({ id: camdenLogId(), author: req.tracker.user, at: now, text: firstComment.slice(0, 5000), parentId: null });
     const duplicate = await camdenLogStore.update(data => {

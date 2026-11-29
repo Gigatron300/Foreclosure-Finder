@@ -488,14 +488,6 @@ function applyPatch(p, patch, by, ctx = {}) {
     moveToStage(p, patch.stage, by, patch.passReason);
     changed.push('stage');
   }
-  // A logged property moves to To Review once both Debt and Zestimate are in.
-  if (ctx.autoReview !== false && !('stage' in patch) && p.stage === 'log'
-      && p.debt != null && p.zestimate != null
-      && (changed.includes('debt') || changed.includes('zestimate'))) {
-    moveToStage(p, 'review', by);
-    p.history[p.history.length - 1].text += ' (Debt and Zestimate filled in)';
-    changed.push('stage');
-  }
   if (gate.autoSign) {
     p.signedOffBy = by;
     p.signedOffAt = new Date().toISOString();

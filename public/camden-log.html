@@ -725,7 +725,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       const { property } = await api("PATCH", "/api/camden/log/properties/" + id, body);
       replaceProperty(property);
       renderAll();
-      if (before === "log" && property.stage === "review" && !("stage" in body)) toast("Debt and Zestimate are in. Moved to To Review");
       return property;
     } catch (e) { toast(e.message, true); renderAll(); return null; }
   }
