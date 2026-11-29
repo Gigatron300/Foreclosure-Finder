@@ -21,6 +21,13 @@ const recorderParcelKey = montcoRecorder.parcelKey;
 const readRecorderCache = () => montcoRecorder.readCache();
 const { parseCSVLine, parseCamdenCSV, enrichCamdenCases, scoreCamdenCase, classifyDefendant } = require('./scrapers/camden-enrichment');
 const { containsWholeWords, shouldSkipCourtSearchName } = require('./scrapers/search-skip-rules');
+const {
+  CamdenLogStore, STAGES: CAMDEN_LOG_STAGES, STAGE_NAMES: CAMDEN_LOG_STAGE_NAMES,
+  blankProperty, applyPatch, addHistory: addCamdenLogHistory, cleanPct, cleanNumber, normalizeColumns,
+  streetKey: camdenStreetKey, buildCaseMatcher, courtSummary, newId: camdenLogId,
+  buildSheriffMatcher, syncSheriffListing, SIGNOFF_STAGES, signOffGate
+} = require('./scrapers/camden-log');
+const { importWorkbook: importCamdenWorkbook } = require('./scrapers/camden-log-import');
 // NOTE: nj-courts-status.js Puppeteer scraper removed - NJ Courts blocks datacenter IPs with CAPTCHA
 // Court status is now checked via browser-based bookmarklet (court-status-bookmarklet.js)
 
@@ -669,6 +676,7 @@ app.post('/api/scrape', checkAuth, async (req, res) => {
   res.json({ message: 'Scrape started', status: lastScrapeStatus });
   try {
     const properties = await runScraper();
+    syncCamdenLogSheriffSales().catch(e => console.warn('Camden Log sheriff sync failed:', e.message));
     lastScrapeStatus = { completed: new Date().toISOString(), status: 'completed', propertiesFound: properties.length };
   } catch (error) {
     lastScrapeStatus = { completed: new Date().toISOString(), status: 'error', error: error.message };
@@ -1997,6 +2005,416 @@ app.get('/api/camden', checkAuth, async (req, res) => {
   }
 });
 
+// ============== CAMDEN COUNTY LOG (team property tracker) ==============
+// Sits under /api/camden, so the Camden access check above already applies.
+// The site password is shared, so each person also picks who they are (GC, BC, GL).
+// Everyone can do everything. TRACKER_PINS (e.g. "GC:1234") is optional: a person
+// listed there must enter their PIN. Names and dates on every entry are stamped here.
+const camdenLogStore = new CamdenLogStore(path.join(CONFIG.outputDir, 'camden-log.json'));
+const TRACKER_USERS = (process.env.TRACKER_USERS || 'GC,BC,GL').split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+// Sign-off, assumptions, columns, import and delete. Everyone unless narrowed by TRACKER_REVIEWERS.
+const TRACKER_REVIEWERS = process.env.TRACKER_REVIEWERS
+  ? process.env.TRACKER_REVIEWERS.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)
+  : TRACKER_USERS.slice();
+// Only these people sign off, and only signed-off properties enter Pursue, Track, Pass or
+// Under Contract. Default GC and BC; change with TRACKER_SIGNERS="GC,BC".
+const TRACKER_SIGNERS = (process.env.TRACKER_SIGNERS || 'GC,BC').split(',').map(s => s.trim().toUpperCase()).filter(u => TRACKER_USERS.includes(u));
+const TRACKER_PINS = Object.fromEntries((process.env.TRACKER_PINS || '').split(',')
+  .map(pair => pair.split(':').map(s => s.trim()))
+  .filter(([u, pin]) => u && pin)
+  .map(([u, pin]) => [u.toUpperCase(), pin]));
+
+function samePin(a, b) {
+  const x = Buffer.from(String(a || '')); const y = Buffer.from(String(b || ''));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+// Resolves who is making a log request, or an { error, status } to send back.
+function trackerIdentity(user, pin) {
+  user = String(user || '').trim().toUpperCase();
+  if (!TRACKER_USERS.includes(user)) return { error: 'Pick who you are first', status: 401 };
+  const reviewer = TRACKER_REVIEWERS.includes(user);
+  const needed = TRACKER_PINS[user];
+  if (needed && !samePin(pin, needed)) return { error: 'Wrong PIN', status: 401 };
+  return { user, reviewer };
+}
+
+function requireTracker(req, res, next) {
+  const who = trackerIdentity(req.headers['x-tracker-user'], req.headers['x-tracker-pin']);
+  if (who.error) return res.status(who.status).json({ error: who.error });
+  req.tracker = who;
+  next();
+}
+function requireSigner(req, res, next) {
+  if (!req.tracker || !TRACKER_SIGNERS.includes(req.tracker.user)) return res.status(403).json({ error: `Only ${TRACKER_SIGNERS.join(' or ')} can sign off` });
+  next();
+}
+function requireReviewer(req, res, next) {
+  if (!req.tracker || !req.tracker.reviewer) return res.status(403).json({ error: `Only ${TRACKER_REVIEWERS.join(' and ')} can do that` });
+  next();
+}
+
+async function camdenCourtMatcher() {
+  const data = await readJsonFileSafe(CAMDEN_DATA_FILE, null);
+  return buildCaseMatcher((data && data.cases) || []);
+}
+
+function withCourt(p, match) {
+  const c = match(p);
+  return { ...p, court: courtSummary(c, !p.caseLink) };
+}
+
+// Copies sheriff sale dates and upset prices from the Sheriff Sales (CivilView) data
+// onto matching log properties. Reads first and only writes the log when something
+// actually changed, so it is cheap to run on every page load.
+async function syncCamdenLogSheriffSales() {
+  const sheriff = await readJsonFileSafe(DATA_FILE, null);
+  const listings = (sheriff && sheriff.properties) || [];
+  if (!listings.length) return 0;
+  const matchSheriff = buildSheriffMatcher(listings);
+  const matchCase = await camdenCourtMatcher();
+  const needsSync = p => {
+    const c = matchCase(p);
+    const found = matchSheriff(p, c && c.courtDocketNumber);
+    return !!found && syncSheriffListing(JSON.parse(JSON.stringify(p)), found);
+  };
+  if (!Object.values((await camdenLogStore.read()).properties).some(needsSync)) return 0;
+  return camdenLogStore.update(data => {
+    let n = 0;
+    for (const p of Object.values(data.properties)) {
+      const c = matchCase(p);
+      const found = matchSheriff(p, c && c.courtDocketNumber);
+      if (found && syncSheriffListing(p, found)) n++;
+    }
+    return n;
+  });
+}
+
+// Fills a blank Lien from the linked Camden Pipeline case (Mortgage / Tax / Government).
+// A Lien someone typed is never overwritten. Only writes when something changes.
+async function syncCamdenLogLienTypes() {
+  const match = await camdenCourtMatcher();
+  const lienFor = p => {
+    if (String(p.lienType || '').trim()) return null;
+    const c = match(p);
+    return c ? LIEN_TYPE_FROM_PLAINTIFF[String(c.plaintiffType || '').toUpperCase()] || null : null;
+  };
+  if (!Object.values((await camdenLogStore.read()).properties).some(lienFor)) return 0;
+  return camdenLogStore.update(data => {
+    let n = 0;
+    for (const p of Object.values(data.properties)) {
+      const lien = lienFor(p);
+      if (!lien) continue;
+      p.lienType = lien;
+      addCamdenLogHistory(p, 'Camden Pipeline', `Lien set to ${lien} from the court case`);
+      p.updatedAt = new Date().toISOString();
+      n++;
+    }
+    return n;
+  });
+}
+
+app.post('/api/camden/log/identify', (req, res) => {
+  const who = trackerIdentity(req.body?.user, req.body?.pin);
+  if (who.error) return res.status(who.status).json({ error: who.error });
+  res.json({ success: true, ...who });
+});
+
+app.get('/api/camden/log', async (req, res) => {
+  try {
+    try { await syncCamdenLogSheriffSales(); } catch (e) { console.warn('Camden Log sheriff sync failed:', e.message); }
+    try { await syncCamdenLogLienTypes(); } catch (e) { console.warn('Camden Log lien sync failed:', e.message); }
+    const data = await camdenLogStore.read();
+    const match = await camdenCourtMatcher();
+    res.json({
+      settings: data.settings,
+      users: TRACKER_USERS,
+      reviewers: TRACKER_REVIEWERS,
+      signers: TRACKER_SIGNERS,
+      signoffStages: SIGNOFF_STAGES,
+      pinUsers: Object.keys(TRACKER_PINS),
+      columns: data.columns,
+      stages: CAMDEN_LOG_STAGES.map(id => ({ id, name: CAMDEN_LOG_STAGE_NAMES[id] })),
+      properties: Object.values(data.properties).map(p => withCourt(p, match))
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/camden/log/properties', requireTracker, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const now = new Date().toISOString();
+    const p = blankProperty({ loggedBy: req.tracker.user, loggedAt: now });
+    const { stage: _stage, pursue: _pursue, comment: _comment, allowDuplicate: _dup, ...fields } = body;
+    const ctxData = await camdenLogStore.read();
+    const err = applyPatch(p, fields, req.tracker.user, { users: TRACKER_USERS, columns: ctxData.columns, autoReview: false, signers: TRACKER_SIGNERS });
+    if (err) return res.status(400).json({ error: err });
+    if (!p.address) return res.status(400).json({ error: 'Address is required' });
+    if (CAMDEN_LOG_STAGES.includes(body.stage)) {
+      const gate = signOffGate(p, body.stage, req.tracker.user, { signers: TRACKER_SIGNERS });
+      if (gate.error) return res.status(403).json({ error: gate.error });
+      p.stage = body.stage;
+      if (gate.autoSign) { p.signedOffBy = req.tracker.user; p.signedOffAt = now; }
+    }
+    if (['Yes', 'Maybe'].includes(body.pursue)) p.pursue = body.pursue;
+    // Logged with Debt and Zestimate already known: it's ready for review.
+    const ready = p.stage === 'log' && p.debt != null && p.zestimate != null;
+    if (ready) p.stage = 'review';
+    addCamdenLogHistory(p, req.tracker.user, `Logged into ${CAMDEN_LOG_STAGE_NAMES[p.stage]}${ready ? ' (Debt and Zestimate filled in)' : ''}`);
+    const firstComment = String(body.comment || '').trim();
+    if (firstComment) p.comments.push({ id: camdenLogId(), author: req.tracker.user, at: now, text: firstComment.slice(0, 5000), parentId: null });
+    const duplicate = await camdenLogStore.update(data => {
+      const key = camdenStreetKey(p.address);
+      const dup = Object.values(data.properties).find(x => camdenStreetKey(x.address) === key);
+      if (dup && !body.allowDuplicate) return dup;
+      const ranks = Object.values(data.properties).map(x => x.rank).filter(r => typeof r === 'number');
+      if (ranks.length) p.rank = Math.min(...ranks) - 1;
+      data.properties[p.id] = p;
+      return null;
+    });
+    if (duplicate) {
+      return res.status(409).json({ error: `${duplicate.address} is already in ${CAMDEN_LOG_STAGE_NAMES[duplicate.stage]}`, id: duplicate.id });
+    }
+    res.json({ property: withCourt(p, await camdenCourtMatcher()) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.patch('/api/camden/log/properties/:id', requireTracker, async (req, res) => {
+  try {
+    const result = await camdenLogStore.update(data => {
+      const p = data.properties[req.params.id];
+      if (!p) return { status: 404, error: 'That property is no longer in the log' };
+      const err = applyPatch(p, req.body || {}, req.tracker.user, { users: TRACKER_USERS, columns: data.columns, signers: TRACKER_SIGNERS });
+      if (err) return { status: 400, error: err };
+      return { property: p };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/camden/log/properties/:id/signoff', requireTracker, requireSigner, async (req, res) => {
+  try {
+    const undo = !!req.body?.undo;
+    const result = await camdenLogStore.update(data => {
+      const p = data.properties[req.params.id];
+      if (!p) return { status: 404, error: 'That property is no longer in the log' };
+      if (undo) {
+        addCamdenLogHistory(p, req.tracker.user, `Removed ${p.signedOffBy || ''} sign-off`.replace('  ', ' '));
+        p.signedOffBy = null; p.signedOffAt = null;
+        // Unsigned properties can't sit in Pursue / Track / Pass / Under Contract.
+        if (SIGNOFF_STAGES.includes(p.stage)) {
+          const from = CAMDEN_LOG_STAGE_NAMES[p.stage];
+          p.stage = 'review';
+          addCamdenLogHistory(p, req.tracker.user, `Moved from ${from} back to To Review (no longer signed off)`);
+        }
+      } else {
+        p.signedOffBy = req.tracker.user; p.signedOffAt = new Date().toISOString();
+        addCamdenLogHistory(p, req.tracker.user, 'Signed off');
+      }
+      p.updatedAt = new Date().toISOString();
+      return { property: p };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/camden/log/properties/:id/comments', requireTracker, async (req, res) => {
+  try {
+    const textBody = String(req.body?.text || '').trim().slice(0, 5000);
+    if (!textBody) return res.status(400).json({ error: 'Write something first' });
+    const parentId = req.body?.parentId ? String(req.body.parentId) : null;
+    const result = await camdenLogStore.update(data => {
+      const p = data.properties[req.params.id];
+      if (!p) return { status: 404, error: 'That property is no longer in the log' };
+      p.comments = p.comments || [];
+      if (parentId) {
+        const parent = p.comments.find(c => c.id === parentId);
+        if (!parent) return { status: 404, error: 'That comment was deleted' };
+        // One level of replies: a reply to a reply joins the same thread.
+        p.comments.push({ id: camdenLogId(), author: req.tracker.user, at: new Date().toISOString(), text: textBody, parentId: parent.parentId || parent.id });
+      } else {
+        p.comments.push({ id: camdenLogId(), author: req.tracker.user, at: new Date().toISOString(), text: textBody, parentId: null });
+      }
+      p.updatedAt = new Date().toISOString();
+      return { property: p };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// People delete their own comments; reviewers can delete any. Deleting a comment
+// removes its replies too.
+app.delete('/api/camden/log/properties/:id/comments/:commentId', requireTracker, async (req, res) => {
+  try {
+    const result = await camdenLogStore.update(data => {
+      const p = data.properties[req.params.id];
+      if (!p) return { status: 404, error: 'That property is no longer in the log' };
+      const c = (p.comments || []).find(x => x.id === req.params.commentId);
+      if (!c) return { property: p };
+      if (c.author !== req.tracker.user && !req.tracker.reviewer) return { status: 403, error: 'You can only delete your own comments' };
+      p.comments = p.comments.filter(x => x.id !== c.id && x.parentId !== c.id);
+      p.updatedAt = new Date().toISOString();
+      return { property: p };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete('/api/camden/log/properties/:id', requireTracker, requireReviewer, async (req, res) => {
+  try {
+    await camdenLogStore.update(data => { delete data.properties[req.params.id]; });
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put('/api/camden/log/settings', requireTracker, requireReviewer, async (req, res) => {
+  try {
+    const sellingPct = cleanPct(req.body?.sellingPct);
+    const renoDefault = cleanNumber(req.body?.renoDefault);
+    if (sellingPct === undefined || sellingPct === null) return res.status(400).json({ error: 'Selling costs must be a percent between 0 and 50' });
+    if (renoDefault === undefined || renoDefault === null || renoDefault < 0) return res.status(400).json({ error: 'Reno budget must be a dollar amount' });
+    const settings = await camdenLogStore.update(data => {
+      data.settings = { sellingPct, renoDefault, updatedBy: req.tracker.user, updatedAt: new Date().toISOString() };
+      return data.settings;
+    });
+    res.json({ settings });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Saves a dragged row order: ids top to bottom for the table being viewed.
+app.post('/api/camden/log/order', requireTracker, async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 5000) : null;
+    if (!ids || !ids.length) return res.status(400).json({ error: 'No order sent' });
+    await camdenLogStore.update(data => {
+      ids.forEach((id, i) => { if (data.properties[id]) data.properties[id].rank = i; });
+    });
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Reviewer-only: save the shared column layout (order, names, hidden, team columns).
+app.put('/api/camden/log/columns', requireTracker, requireReviewer, async (req, res) => {
+  try {
+    if (!Array.isArray(req.body?.columns)) return res.status(400).json({ error: 'No columns sent' });
+    const columns = await camdenLogStore.update(data => {
+      data.columns = normalizeColumns(req.body.columns);
+      return data.columns;
+    });
+    res.json({ columns });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Which Camden pipeline cases are already in the log: { instrumentNumber: { id, stage } }.
+// The Camden Pipeline cards use it to show "In Log" instead of "+ Log".
+app.get('/api/camden/log/case-index', async (req, res) => {
+  try {
+    const data = await camdenLogStore.read();
+    const match = await camdenCourtMatcher();
+    const index = {};
+    for (const p of Object.values(data.properties)) {
+      const c = match(p);
+      if (c && !index[c.instrumentNumber]) index[c.instrumentNumber] = { id: p.id, stage: p.stage };
+    }
+    res.json({ index });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+const LIEN_TYPE_FROM_PLAINTIFF = { MORTGAGE: 'Mortgage', TAX_LIEN: 'Tax', GOVERNMENT: 'Government' };
+// "SWCF000743-26" -> "F-000743-26"
+function camdenDocketLabel(docket) {
+  const d = String(docket || '').trim().replace(/^SWC/i, '');
+  return d.replace(/^F-?/i, 'F-');
+}
+
+// "+ Log" on a Camden Pipeline card: adds the case's property to the Log table with
+// the address, docket, case link and lien type filled in, or returns the entry that
+// is already there.
+app.post('/api/camden/log/from-case', requireTracker, async (req, res) => {
+  try {
+    const inst = String(req.body?.instrumentNumber || '').trim();
+    const pipeline = await readJsonFileSafe(CAMDEN_DATA_FILE, null);
+    const c = ((pipeline && pipeline.cases) || []).find(x => String(x.instrumentNumber) === inst);
+    if (!c) return res.status(404).json({ error: 'That case is not in the Camden pipeline' });
+    const address = String(req.body?.address || '').trim()
+      || (c.propertyAddress ? `${c.propertyAddress}, ${c.town || ''}, NJ`.replace(', , ', ', ') : '');
+    if (!address) return res.status(400).json({ error: 'This case has no property address yet' });
+
+    const match = buildCaseMatcher((pipeline && pipeline.cases) || []);
+    const now = new Date().toISOString();
+    const result = await camdenLogStore.update(data => {
+      const key = camdenStreetKey(address);
+      const existing = Object.values(data.properties).find(p => {
+        const m = match(p);
+        return (m && String(m.instrumentNumber) === inst) || camdenStreetKey(p.address) === key;
+      });
+      if (existing) return { property: existing, existing: true };
+      const p = blankProperty({
+        address,
+        docket: camdenDocketLabel(c.courtDocketNumber),
+        caseLink: inst,
+        lienType: LIEN_TYPE_FROM_PLAINTIFF[String(c.plaintiffType || '').toUpperCase()] || '',
+        loggedBy: req.tracker.user,
+        loggedAt: now
+      });
+      addCamdenLogHistory(p, req.tracker.user, 'Logged from the Camden Pipeline card');
+      const ranks = Object.values(data.properties).map(x => x.rank).filter(r => typeof r === 'number');
+      if (ranks.length) p.rank = Math.min(...ranks) - 1;
+      data.properties[p.id] = p;
+      return { property: p, existing: false };
+    });
+    res.json({ ...result, property: withCourt(result.property, match) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Reviewer-only: read the old Excel workbook (sent as base64) into the log.
+// Addresses already in the log are skipped, so running it twice adds nothing.
+app.post('/api/camden/log/import', requireTracker, requireReviewer, async (req, res) => {
+  try {
+    const b64 = String(req.body?.fileBase64 || '');
+    if (!b64) return res.status(400).json({ error: 'No file received' });
+    const buffer = Buffer.from(b64, 'base64');
+    const summary = await camdenLogStore.update(async data => {
+      const { added, skipped } = await importCamdenWorkbook(buffer, { existing: Object.values(data.properties) });
+      for (const p of added) data.properties[p.id] = p;
+      const byStage = {};
+      for (const p of added) byStage[p.stage] = (byStage[p.stage] || 0) + 1;
+      return { added: added.length, byStage, skipped };
+    });
+    res.json(summary);
+  } catch (e) {
+    res.status(400).json({ error: `Could not read that workbook: ${e.message}` });
+  }
+});
+
 // Enrich Camden data (resolve addresses)
 let isCamdenEnriching = false;
 let lastCamdenEnrichStatus = null;
@@ -2739,6 +3157,7 @@ function scheduleNightlySheriffScrape() {
       
       try {
         const properties = await runScraper();
+    syncCamdenLogSheriffSales().catch(e => console.warn('Camden Log sheriff sync failed:', e.message));
         lastScrapeStatus = {
           completed: new Date().toISOString(),
           status: 'completed',

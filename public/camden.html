@@ -706,6 +706,11 @@
         .docs-pick { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); cursor: pointer; font-weight: 600; }
         .docs-pick input { margin: 0; cursor: pointer; accent-color: var(--brand-gold); }
         .docs-marker { color: var(--success); font-weight: 600; white-space: nowrap; }
+        .log-btn { border: 1px solid var(--brand-gold); background: transparent; color: var(--brand-gold-dark, var(--ink)); border-radius: 999px; padding: 1px 9px; font-size: 0.72rem; font-weight: 700; cursor: pointer; font-family: inherit; line-height: 1.5; }
+        .log-btn:hover { background: var(--brand-gold); color: #232323; }
+        .log-btn.in-log { border-color: var(--success); color: var(--success); }
+        .log-btn.in-log:hover { background: var(--success); color: #fff; }
+        .log-btn:disabled { opacity: 0.6; cursor: wait; }
         .doc-bar {
             position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
             z-index: 900; display: none; flex-direction: column; gap: 8px;
@@ -964,6 +969,7 @@
                     <a href="/montco-analyzer.html" data-tab="montco">MontCo Analyzer</a>
                     <a href="/camden.html" data-tab="camden" class="active">Camden Pipeline</a>
                     <a href="/camden-track" data-tab="camden">Camden Track</a>
+                    <a href="/camden-log.html" data-tab="camden">Camden Log</a>
                 </nav>
             </div>
         </header>
@@ -2298,6 +2304,7 @@
                 });
                 const data = await r.json();
                 camdenDataCache = data;
+                loadLogIndex();
                 return data;
             })();
 
@@ -3118,7 +3125,7 @@
                             <span style="color:${cs.text};font-weight:600;font-size:0.8rem;">${cs.icon} ${c.courtStatus}${c.courtDisposition ? ' - ' + c.courtDisposition : ''}</span>
                         </div>
                         ${c.courtDocketNumber ? `<div style="color:var(--ink-2);font-size:0.75rem;margin-top:4px;">Docket: ${c.courtDocketNumber.replace(/^SWCF?/i, '')}</div>` : ''}
-                        ${buildCourtDocsRow(c)}
+                        ${buildCourtDocsRow(c, copyText)}
                         ${c.courtDispositionDate ? `<div style="color:var(--ink-2);font-size:0.75rem;margin-top:2px;">Disposition: ${c.courtDispositionDate}</div>` : ''}
                         ${(c.courtStatus === 'RECHECK' && statusNoteDisplay) ? `<div style="color:var(--ink);font-size:0.75rem;margin-top:6px;line-height:1.35;">Reason: ${statusNoteDisplay}</div>` : ''}
                     </div>`;
@@ -3446,13 +3453,74 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             return `<span class="docs-marker" title="Saved in PROPERTIES › ${escHtml(cd.property || '')}">Docs pulled ${d.getMonth() + 1}/${d.getDate()} · ${files}</span>`;
         }
 
-        function buildCourtDocsRow(c) {
-            if (!isPullableDocket(c.courtDocketNumber)) return '';
+        function buildCourtDocsRow(c, address) {
+            const pullable = isPullableDocket(c.courtDocketNumber);
+            if (!pullable && !c.propertyAddress) return '';
             const inst = c.instrumentNumber;
             return `<div class="docs-row" data-docs-for="${inst}">
-                <label class="docs-pick"><input type="checkbox" ${docPicks.has(inst) ? 'checked' : ''} onchange="toggleDocPick('${inst}', this.checked)"> Pull court docs</label>
-                <span data-docs-marker>${courtDocsMarkerHtml(c.courtDocs)}</span>
+                ${pullable ? `<label class="docs-pick"><input type="checkbox" ${docPicks.has(inst) ? 'checked' : ''} onchange="toggleDocPick('${inst}', this.checked)"> Pull court docs</label>` : '<span></span>'}
+                <span style="display:inline-flex;gap:8px;align-items:center">
+                    <span data-docs-marker>${pullable ? courtDocsMarkerHtml(c.courtDocs) : ''}</span>
+                    ${c.propertyAddress ? logButtonHtml(inst, address) : ''}
+                </span>
             </div>`;
+        }
+
+        // ---------- Camden County Log ----------
+        // "+ Log" adds the card's property to the Camden Log (address, docket, case link,
+        // lien type filled in). Once it's there the button reads "In Log" and opens the entry.
+        let logIndex = null;   // { instrumentNumber: { id, stage } }, from the log
+        let logIndexLoading = null;
+        // Coming back from the log tab: pick up anything added or removed there.
+        document.addEventListener('visibilitychange', () => { if (!document.hidden && logIndex) loadLogIndex(); });
+        function logButtonHtml(inst, address) {
+            const hit = logIndex && logIndex[inst];
+            return `<button type="button" class="log-btn${hit ? ' in-log' : ''}" data-log-for="${inst}" data-addr="${escHtml(address || '')}" onclick="logCase(this)" title="${hit ? 'Open this property in the Camden Log' : 'Add this property to the Camden Log'}">${hit ? 'In Log ↗' : '+ Log'}</button>`;
+        }
+        function refreshLogButtons() {
+            document.querySelectorAll('.log-btn[data-log-for]').forEach(b => {
+                const hit = logIndex && logIndex[b.dataset.logFor];
+                b.classList.toggle('in-log', !!hit);
+                b.textContent = hit ? 'In Log ↗' : '+ Log';
+                b.title = hit ? 'Open this property in the Camden Log' : 'Add this property to the Camden Log';
+            });
+        }
+        function loadLogIndex() {
+            if (logIndexLoading) return logIndexLoading;
+            logIndexLoading = fetch('/api/camden/log/case-index', { headers: { 'X-Auth-Token': authToken } })
+                .then(r => r.ok ? r.json() : null)
+                .then(d => { if (d && d.index) { logIndex = d.index; refreshLogButtons(); } })
+                .catch(() => {})
+                .finally(() => { logIndexLoading = null; });
+            return logIndexLoading;
+        }
+        async function logCase(btn) {
+            const inst = btn.dataset.logFor;
+            const hit = logIndex && logIndex[inst];
+            if (hit) { window.open('/camden-log.html?open=' + encodeURIComponent(hit.id), '_blank'); return; }
+            let who = null;
+            try { who = JSON.parse(localStorage.getItem('camdenLogIdentity') || 'null'); } catch (e) {}
+            const viaLogPage = () => window.open('/camden-log.html?case=' + encodeURIComponent(inst) + '&address=' + encodeURIComponent(btn.dataset.addr || ''), '_blank');
+            // Not picked a name on the log page yet: let the log page ask, then add it.
+            if (!who || !who.user) { viaLogPage(); return; }
+            btn.disabled = true;
+            try {
+                const headers = { 'Content-Type': 'application/json', 'X-Auth-Token': authToken, 'X-Tracker-User': who.user };
+                if (who.pin) headers['X-Tracker-Pin'] = who.pin;
+                const r = await fetch('/api/camden/log/from-case', { method: 'POST', headers, body: JSON.stringify({ instrumentNumber: inst, address: btn.dataset.addr || '' }) });
+                const out = await r.json().catch(() => ({}));
+                if (r.status === 401 || r.status === 403) { viaLogPage(); return; }
+                if (!r.ok) { alert(out.error || 'Could not add it to the log'); return; }
+                logIndex = logIndex || {};
+                logIndex[inst] = { id: out.property.id, stage: out.property.stage };
+                refreshLogButtons();
+                btn.textContent = out.existing ? 'Already in Log ↗' : 'Added ✓';
+                setTimeout(refreshLogButtons, 1800);
+            } catch (e) {
+                alert('Could not reach the server');
+            } finally {
+                btn.disabled = false;
+            }
         }
 
         function toggleDocPick(inst, on) {

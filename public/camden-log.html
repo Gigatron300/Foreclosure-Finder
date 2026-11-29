@@ -1,0 +1,1917 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script src="/theme.js"></script>
+<script src="/nav-access.js"></script>
+<title>Camden County Log | Blake Management</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Montserrat:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: Monday-style board. One table per stage behind tabs, one-line rows,
+   and a right-hand panel holding every field, the math and the comment thread. */
+:root {
+  --bg: #f4f3ef;
+  --surface: #fcfcfb;
+  --surface-2: #f0efe9;
+  --ink: #0b0b0b;
+  --ink-2: #52514e;
+  --ink-3: #898781;
+  --hairline: #e1e0d9;
+  --accent: #2a78d6;
+  --accent-ink: #1c5cab;
+  --accent-soft: rgba(42,120,214,0.10);
+  --good: #006300;
+  --good-soft: rgba(12,163,12,0.12);
+  --warn: #8a5a00;
+  --warn-soft: rgba(250,178,25,0.22);
+  --crit: #b22222;
+  --crit-soft: rgba(208,59,59,0.12);
+  --row-hover: #f6f5f0;
+  --shadow: 0 18px 48px rgba(0,0,0,0.16);
+  --radius: 10px;
+  --brand-gold: #C9943A; --brand-gold-hover: #B8842C; --brand-gold-dark: #8F6A22;
+  --serif: 'Cormorant Garamond', Georgia, serif;
+  --sans: 'Montserrat', -apple-system, BlinkMacSystemFont, sans-serif;
+  /* stage colors, Monday-style group stripes */
+  --st-log: #7a7a74; --st-review: #c98a12; --st-pursue: #1f8a3a;
+  --st-track: #2a78d6; --st-uc: #7b4bc4; --st-pass: #a33b3b;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #0d0d0d;
+  --surface: #1a1a19;
+  --surface-2: #232322;
+  --ink: #f0efec;
+  --ink-2: #c3c2b7;
+  --ink-3: #898781;
+  --hairline: #2c2c2a;
+  --accent: #3987e5;
+  --accent-ink: #86b6ef;
+  --accent-soft: rgba(57,135,229,0.16);
+  --good: #3ccf3c;
+  --good-soft: rgba(12,163,12,0.18);
+  --warn: #f0b84a;
+  --warn-soft: rgba(250,178,25,0.16);
+  --crit: #e66767;
+  --crit-soft: rgba(230,103,103,0.16);
+  --row-hover: #20201f;
+  --shadow: 0 18px 48px rgba(0,0,0,0.5);
+  --brand-gold: #D4A24A; --brand-gold-hover: #E0B865; --brand-gold-dark: #E0B865;
+  --st-log: #a3a39c; --st-review: #e0a53a; --st-pursue: #3cb35a;
+  --st-track: #5b9df0; --st-uc: #a07be0; --st-pass: #d46a6a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* ----- site shell: shared header, nav and login, matching the other pages ----- */
+.site-header { background: var(--surface); border-bottom: 2px solid var(--brand-gold); padding: 12px 0; font-family: var(--sans); }
+.header-inner {
+  display: grid; grid-template-columns: auto minmax(280px, 1fr) auto; align-items: center; gap: 16px;
+  max-width: 1600px; margin: 0 auto; padding: 0 20px;
+}
+.header-logo { height: 64px; width: auto; display: block; }
+.page-title { font-family: var(--serif); font-size: 28px; font-weight: 600; line-height: 1.15; text-align: center; color: var(--ink); }
+.nav-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 14px; }
+.nav-links a {
+  color: var(--ink-2); text-decoration: none; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.1em;
+  border-bottom: 2px solid transparent; padding: 7px 2px 5px; transition: color 0.25s, border-color 0.25s;
+}
+.nav-links a:hover { color: var(--brand-gold-dark); }
+.nav-links a.active { color: var(--brand-gold-dark); border-bottom-color: var(--brand-gold); font-weight: 600; }
+@media (max-width: 900px) {
+  .header-inner { grid-template-columns: 1fr; justify-items: center; gap: 8px; padding: 0 16px; }
+  .header-logo { height: 44px; }
+  .page-title { font-size: 22px; }
+  .nav-links { justify-content: center; }
+}
+.login-overlay {
+  position: fixed; inset: 0; background: var(--bg); z-index: 1000;
+  display: flex; align-items: center; justify-content: center; font-family: var(--sans);
+}
+.login-box {
+  background: var(--surface); border: 1px solid var(--hairline); border-top: 3px solid var(--brand-gold);
+  box-shadow: 0 20px 50px rgba(0,0,0,0.18); padding: 40px; border-radius: 8px; text-align: center; max-width: 400px; width: 90%;
+}
+.login-logo { width: 170px; height: auto; margin-bottom: 18px; }
+.login-box h2 { font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: 0.5px; margin: 0 0 6px; }
+.login-subtitle { color: var(--ink-3); margin: 0 0 24px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; }
+.login-box input {
+  width: 100%; padding: 15px; border-radius: 6px; border: 1px solid var(--hairline); background: var(--surface);
+  color: var(--ink); font-family: inherit; font-size: 16px; margin-bottom: 15px;
+}
+.login-box input:focus { outline: none; border-color: var(--brand-gold); }
+.login-box button {
+  width: 100%; padding: 15px; border-radius: 6px; border: none; background: var(--brand-gold); color: #232323;
+  font-family: inherit; font-size: 15px; cursor: pointer; text-transform: uppercase; letter-spacing: 1.5px; font-weight: 600;
+}
+.login-box button:hover { background: var(--brand-gold-hover); }
+.login-error { color: var(--crit); margin-top: 10px; display: none; font-size: 13.5px; }
+
+/* ----- board ----- */
+.wrap { max-width: 1600px; margin: 0 auto; padding: 18px 20px 60px; }
+@media (max-width: 700px) { .wrap { padding: 14px 16px 60px; } }
+
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; justify-content: space-between; margin-bottom: 12px; }
+.topbar h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.topbar .sub { color: var(--ink-3); font-size: 12.5px; }
+.topbar .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+.btn {
+  border: 1px solid var(--hairline); background: var(--surface); border-radius: 8px; padding: 7px 12px;
+  cursor: pointer; font-weight: 600; font-size: 13px; line-height: 1.2; white-space: nowrap;
+}
+.btn:hover { border-color: var(--ink-3); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.good { background: var(--good-soft); border-color: transparent; color: var(--good); }
+.btn.danger { color: var(--crit); }
+.btn.small { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.linkish { background: none; border: none; padding: 0; color: var(--accent-ink); cursor: pointer; font-weight: 600; font-size: 12.5px; }
+.linkish:hover { text-decoration: underline; }
+
+.who {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px 4px 4px; border-radius: 999px;
+  border: 1px solid var(--hairline); background: var(--surface); font-size: 12.5px;
+}
+.who .role { color: var(--ink-3); }
+
+.avatar {
+  width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10.5px; font-weight: 700; color: #fff; flex: 0 0 auto; letter-spacing: 0.02em;
+}
+.av-GC { background: #2a78d6; } .av-BC { background: #1f8a3a; } .av-GL { background: #c46a12; }
+.av-other { background: #8a8780; }
+
+.assumptions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 10px 14px; margin-bottom: 14px;
+  background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); font-size: 13px;
+}
+.assumptions .label { font-weight: 700; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); }
+.assumptions .val { font-weight: 700; font-variant-numeric: tabular-nums; }
+.assumptions .note { color: var(--ink-3); font-size: 12.5px; }
+.assumptions input { width: 90px; padding: 4px 8px; border: 1px solid var(--hairline); border-radius: 6px; background: var(--surface); }
+.lock { color: var(--ink-3); font-size: 12px; display: inline-flex; gap: 5px; align-items: center; }
+
+.tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--hairline); margin-bottom: 0; scrollbar-width: thin; }
+.tab {
+  border: none; background: none; padding: 10px 14px 9px; cursor: pointer; font-weight: 600; color: var(--ink-2);
+  border-bottom: 3px solid transparent; white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px;
+}
+.tab:hover { color: var(--ink); }
+.tab .dot { width: 9px; height: 9px; border-radius: 3px; }
+.tab .count {
+  background: var(--surface-2); color: var(--ink-2); border-radius: 999px; padding: 1px 8px; font-size: 11.5px; font-variant-numeric: tabular-nums;
+}
+.tab.active { color: var(--ink); border-bottom-color: var(--stage-color, var(--accent)); }
+
+.filters {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 0;
+}
+.filters input[type=search], .filters select {
+  padding: 7px 10px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); min-width: 0;
+}
+.filters input[type=search] { width: 280px; max-width: 100%; }
+.filters .shown { color: var(--ink-3); font-size: 12.5px; margin-left: auto; }
+
+.table-wrap {
+  background: var(--surface); border: 1px solid var(--hairline); border-left: 4px solid var(--stage-color, var(--accent));
+  border-radius: var(--radius); overflow: auto; max-height: calc(100vh - 290px); min-height: 200px;
+}
+table.board { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; }
+.board th, .board td { padding: 0 10px; height: 40px; border-bottom: 1px solid var(--hairline); white-space: nowrap; text-align: left; }
+.board th {
+  position: sticky; top: 0; z-index: 2; background: var(--surface-2); font-size: 11.5px; font-weight: 700; color: var(--ink-2);
+  text-transform: uppercase; letter-spacing: 0.05em; cursor: pointer; user-select: none; height: 36px;
+}
+.board th.r, .board td.r { text-align: right; }
+.board th.c, .board td.c { text-align: center; }
+.board th .arrow { color: var(--accent); margin-left: 3px; }
+.board tbody tr { cursor: pointer; }
+.board tbody tr:hover td { background: var(--row-hover); }
+.board tbody tr.open td { background: var(--accent-soft); }
+.board td.addr { font-weight: 600; max-width: 300px; overflow: hidden; text-overflow: ellipsis; position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.board th.addr { position: sticky; left: 0; z-index: 3; }
+.board td.trunc { max-width: 220px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.board td.muted { color: var(--ink-3); }
+.empty { padding: 40px 20px; text-align: center; color: var(--ink-3); }
+
+.money-pos { color: var(--good); font-weight: 700; }
+.money-neg { color: var(--crit); font-weight: 700; }
+.pill {
+  display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 1.5;
+}
+.pursue-Yes { background: var(--good-soft); color: var(--good); }
+.pursue-Maybe { background: var(--warn-soft); color: var(--warn); }
+.pursue-No { background: var(--crit-soft); color: var(--crit); }
+.pursue- { background: var(--surface-2); color: var(--ink-3); }
+select.pursue-select {
+  border: none; border-radius: 999px; padding: 3px 8px; font-weight: 700; font-size: 12px; cursor: pointer; appearance: none;
+  -webkit-appearance: none; text-align: center; min-width: 64px;
+}
+.stamp { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.stamp .avatar { width: 20px; height: 20px; font-size: 9px; }
+.pending { color: var(--warn); font-size: 12px; font-weight: 600; }
+.court-new { color: var(--good); font-weight: 700; }
+.ccount { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-size: 12.5px; }
+.ccount.has { color: var(--accent-ink); font-weight: 700; }
+
+/* ----- side panel ----- */
+.backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.25); z-index: 40; display: none; }
+.backdrop.show { display: block; }
+.drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100vw); background: var(--surface); z-index: 50;
+  box-shadow: var(--shadow); transform: translateX(105%); transition: transform 0.22s ease; display: flex; flex-direction: column;
+  border-left: 4px solid var(--stage-color, var(--accent));
+}
+.drawer.show { transform: none; }
+.drawer-head { padding: 14px 18px 12px; border-bottom: 1px solid var(--hairline); display: flex; gap: 10px; align-items: flex-start; }
+.drawer-head .addr-input {
+  flex: 1; font-size: 18px; font-weight: 700; border: 1px solid transparent; background: transparent; padding: 3px 6px; border-radius: 6px; min-width: 0;
+}
+.drawer-head .addr-input:hover, .drawer-head .addr-input:focus { border-color: var(--hairline); outline: none; background: var(--bg); }
+.icon-btn { border: none; background: none; cursor: pointer; font-size: 22px; line-height: 1; color: var(--ink-3); padding: 2px 6px; border-radius: 6px; }
+.icon-btn:hover { background: var(--surface-2); color: var(--ink); }
+.drawer-body { overflow-y: auto; padding: 14px 18px 40px; flex: 1; }
+.meta-row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 14px; font-size: 13px; }
+.meta-row select { padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface); font-weight: 600; }
+.seg { display: inline-flex; border: 1px solid var(--hairline); border-radius: 8px; overflow: hidden; }
+.seg button { border: none; background: var(--surface); padding: 5px 11px; cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--ink-2); }
+.seg button + button { border-left: 1px solid var(--hairline); }
+.seg button.on.Yes { background: var(--good-soft); color: var(--good); }
+.seg button.on.Maybe { background: var(--warn-soft); color: var(--warn); }
+.seg button.on.No { background: var(--crit-soft); color: var(--crit); }
+.section { margin-top: 18px; }
+.section h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); margin: 0 0 8px; font-weight: 700; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; }
+.grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 560px) { .grid, .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.field label { display: block; font-size: 11.5px; color: var(--ink-3); font-weight: 600; margin-bottom: 3px; }
+.field input, .field textarea, .field select {
+  width: 100%; padding: 6px 9px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface);
+}
+.field input:focus, .field textarea:focus, .field select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.field input.saved { border-color: var(--good); }
+.field .hint { font-size: 11px; color: var(--ink-3); margin-top: 2px; }
+.field.wide { grid-column: 1 / -1; }
+
+.math { background: var(--bg); border: 1px solid var(--hairline); border-radius: var(--radius); padding: 12px 14px; }
+.math .big { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+.math .big div span { display: block; font-size: 11px; color: var(--ink-3); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.math .big div b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.math table { width: 100%; font-size: 12.5px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.math td { padding: 2px 0; color: var(--ink-2); }
+.math td.r { text-align: right; }
+.math tr.total td { border-top: 1px solid var(--hairline); padding-top: 5px; font-weight: 700; color: var(--ink); }
+
+.court { border: 1px solid var(--hairline); border-radius: var(--radius); padding: 12px 14px; font-size: 13px; }
+.court .row1 { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin-bottom: 6px; }
+.court .action { background: var(--bg); border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
+.court .small { font-size: 12px; color: var(--ink-3); }
+.court input { padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 6px; background: var(--surface); width: 150px; }
+
+.composer textarea {
+  width: 100%; min-height: 64px; resize: vertical; padding: 9px 11px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--surface);
+}
+.composer textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer .bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.thread { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.cmt { border: 1px solid var(--hairline); border-radius: var(--radius); padding: 10px 12px; background: var(--surface); }
+.cmt-head { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.cmt-head .name { font-weight: 700; }
+.cmt-head .when { color: var(--ink-3); }
+.cmt-head .del { margin-left: auto; }
+.cmt-text { margin: 6px 0 0 34px; white-space: pre-wrap; word-break: break-word; font-size: 13.5px; }
+.cmt-actions { margin: 6px 0 0 34px; }
+.replies { margin: 8px 0 0 34px; border-left: 2px solid var(--hairline); padding-left: 12px; display: flex; flex-direction: column; gap: 8px; }
+.reply .cmt-text, .reply .cmt-actions { margin-left: 34px; }
+.reply-box { margin: 8px 0 0 34px; }
+.history { font-size: 12.5px; color: var(--ink-2); }
+.history summary { cursor: pointer; font-weight: 600; color: var(--ink-3); }
+.history ul { margin: 8px 0 0; padding-left: 18px; }
+.history li { margin: 3px 0; }
+
+/* ----- in-table editing (Monday-style) ----- */
+.board td[data-edit] { cursor: text; }
+.board td[data-edit]:hover { box-shadow: inset 0 0 0 1px var(--hairline); background: var(--surface) !important; }
+.board td[data-edit].editing { box-shadow: inset 0 0 0 2px var(--accent); }
+.board td.addr .open-hint { opacity: 0; color: var(--accent-ink); font-weight: 700; margin-left: 6px; font-size: 12px; }
+.board tr:hover td.addr .open-hint { opacity: 1; }
+.add-hint { color: var(--ink-3); opacity: 0; font-size: 15px; }
+.board tr:hover .add-hint { opacity: 0.7; }
+.avatars { display: inline-flex; }
+.avatars .avatar { width: 22px; height: 22px; font-size: 9px; border: 2px solid var(--surface); }
+.avatars .avatar + .avatar { margin-left: -6px; }
+.stage-pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #fff; white-space: nowrap; }
+.opt-pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #fff; max-width: 180px; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.chk { font-size: 16px; color: var(--ink-3); }
+.chk.on { color: var(--good); }
+.pop {
+  position: fixed; z-index: 90; background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px;
+  box-shadow: var(--shadow); padding: 8px; min-width: 220px; max-width: 320px;
+}
+.pop input { width: 100%; padding: 7px 9px; border: 1px solid var(--accent); border-radius: 7px; background: var(--surface); outline: none; }
+.pop .opts { display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow-y: auto; }
+.pop .opts button { border: none; text-align: left; cursor: pointer; background: none; padding: 3px; border-radius: 6px; }
+.pop .opts button:hover { background: var(--surface-2); }
+.pop .people { display: flex; flex-direction: column; gap: 4px; }
+.pop .people button {
+  display: flex; align-items: center; gap: 8px; border: 1px solid var(--hairline); background: var(--surface); padding: 6px 8px;
+  border-radius: 8px; cursor: pointer; font-weight: 600; text-align: left;
+}
+.pop .people button.on { border-color: var(--accent); background: var(--accent-soft); }
+.pop .hint { font-size: 11px; color: var(--ink-3); margin-top: 6px; }
+.people-inline { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.people-inline button {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--hairline); background: var(--surface); border-radius: 999px;
+  padding: 2px 10px 2px 2px; cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--ink-3);
+}
+.people-inline button .avatar { width: 22px; height: 22px; font-size: 9px; opacity: 0.45; }
+.people-inline button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); }
+.people-inline button.on .avatar { opacity: 1; }
+.sheriff-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--crit); margin-right: 6px; vertical-align: 1px; }
+.sheriff-dot.adj { background: var(--warn-fill, #fab219); }
+.sheriff-note { font-size: 12px; color: var(--ink-2); margin-top: 3px; }
+.drag-handle { cursor: grab; color: var(--ink-3); opacity: 0.35; margin-right: 8px; padding: 2px 2px; letter-spacing: -1px; font-weight: 700; user-select: none; }
+.board tr:hover .drag-handle { opacity: 1; }
+.board tr.dragging td { opacity: 0.4; }
+.board tr.drop-before td { box-shadow: inset 0 3px 0 var(--accent); }
+.board tr.drop-after td { box-shadow: inset 0 -3px 0 var(--accent); }
+.board th[draggable="true"] { cursor: grab; }
+.board th.col-drop-left { box-shadow: inset 3px 0 0 var(--accent); }
+.board th.col-drop-right { box-shadow: inset -3px 0 0 var(--accent); }
+.board th.dragging { opacity: 0.4; }
+.tab.drop-target { background: var(--accent-soft); border-radius: 8px 8px 0 0; outline: 2px dashed var(--accent); outline-offset: -3px; }
+.sort-note { font-size: 12.5px; color: var(--ink-2); }
+.more { font-size: 11px; color: var(--ink-3); font-weight: 700; }
+.visit-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.visit-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.visit-row .avatar { width: 22px; height: 22px; font-size: 9px; }
+.visit-row .vnote { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.visit-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.visit-form input { padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface); }
+.visit-form input[type=date] { width: 140px; }
+.visit-form input:not([type]) { flex: 1; min-width: 160px; }
+/* Typed-in numbers (Debt, Zestimate, Offer net) are blue, like an Excel input cell. */
+.entry, .field input.entry { color: var(--accent-ink); }
+/* Column resizing: drag a header's right edge; double-click it to fit the text. */
+.col-resize { position: absolute; top: 0; right: -4px; width: 9px; height: 100%; cursor: col-resize; z-index: 4; }
+.col-resize::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 4px; width: 1px; background: var(--hairline); }
+.board th:hover .col-resize::after, .col-resize.active::after { background: var(--accent); width: 2px; }
+.board td.sized, .board th.sized { overflow: hidden; text-overflow: ellipsis; }
+body.resizing, body.resizing * { cursor: col-resize !important; user-select: none !important; }
+.tab-sep { width: 1px; background: var(--hairline); margin: 8px 6px; flex: 0 0 auto; }
+.tab.visit .count { background: var(--accent-soft); color: var(--accent-ink); }
+.btn.visited { background: var(--good-soft); color: var(--good); border-color: transparent; }
+
+/* ----- column manager ----- */
+.colrow { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
+.colrow:last-child { border-bottom: none; }
+.colrow input[type=text] { width: 100%; padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 6px; background: var(--surface); }
+.colrow .type { font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
+.colrow .moves { display: inline-flex; gap: 2px; }
+.colrow .moves button { border: 1px solid var(--hairline); background: var(--surface); border-radius: 5px; width: 24px; height: 24px; cursor: pointer; padding: 0; line-height: 1; }
+.colrow .moves button:disabled { opacity: 0.35; cursor: default; }
+.colrow.hidden-col input[type=text] { color: var(--ink-3); }
+.newcol { margin-top: 14px; padding: 12px; border: 1px dashed var(--hairline); border-radius: 10px; }
+.modal.wide { width: min(640px, 100%); }
+
+/* ----- modals and toast ----- */
+.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 80; display: none; align-items: center; justify-content: center; padding: 16px; }
+.modal-bg.show { display: flex; }
+.modal {
+  background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); width: min(520px, 100%); max-height: calc(100vh - 32px);
+  overflow-y: auto; padding: 20px 22px;
+}
+.modal h2 { margin: 0 0 4px; font-size: 18px; }
+.modal p.lead { margin: 0 0 14px; color: var(--ink-2); font-size: 13px; }
+.modal .bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.modal .err { color: var(--crit); font-size: 13px; margin-top: 8px; min-height: 1em; }
+.who-pick { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.who-pick button {
+  flex: 1; min-width: 110px; padding: 12px; border: 2px solid var(--hairline); border-radius: 10px; background: var(--surface); cursor: pointer;
+  display: flex; align-items: center; gap: 10px; font-weight: 700;
+}
+.who-pick button.on { border-color: var(--accent); background: var(--accent-soft); }
+.who-pick small { display: block; font-weight: 500; color: var(--ink-3); font-size: 11.5px; }
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); background: var(--ink); color: var(--bg);
+  padding: 10px 16px; border-radius: 10px; font-size: 13px; opacity: 0; pointer-events: none; transition: all 0.2s; z-index: 120;
+  max-width: calc(100vw - 32px); display: flex; gap: 12px; align-items: center;
+}
+.toast.show { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
+.toast button { background: none; border: none; color: var(--brand-gold); font-weight: 700; cursor: pointer; }
+.toast.error { background: var(--crit); color: #fff; }
+</style>
+</head>
+<body>
+<div class="login-overlay" id="loginOverlay">
+  <div class="login-box">
+    <img src="/images/blake-logo-stacked.png" alt="Blake Management" class="login-logo">
+    <h2>Camden County Log</h2>
+    <p class="login-subtitle">Property Tracker</p>
+    <input type="password" id="passwordInput" placeholder="Password" onkeypress="if(event.key==='Enter')siteLogin()">
+    <button onclick="siteLogin()">Continue</button>
+    <div class="login-error" id="loginError">Invalid password</div>
+  </div>
+</div>
+
+<div id="mainContent" style="display:none;">
+<header class="site-header">
+  <div class="header-inner">
+    <div class="logo-section">
+      <img src="/images/blake-logo-horizontal.png" alt="Blake Management" class="header-logo">
+    </div>
+    <div class="page-title">Camden County &mdash; Property Log</div>
+    <nav class="nav-links">
+      <a href="/" data-tab="sheriff">Sheriff Sales</a>
+      <a href="/pipeline.html" data-tab="montco">MontCo Pipeline</a>
+      <a href="/montco-track" data-tab="montco">MontCo Track</a>
+      <a href="/montco-analyzer.html" data-tab="montco">MontCo Analyzer</a>
+      <a href="/camden.html" data-tab="camden">Camden Pipeline</a>
+      <a href="/camden-track" data-tab="camden">Camden Track</a>
+      <a href="/camden-log.html" data-tab="camden" class="active">Camden Log</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="topbar">
+    <div>
+      <h1>Camden County Log</h1>
+      <div class="sub">Click a property to open its details and comments. Use the Table column (or drag a row onto a tab) to move it.</div>
+    </div>
+    <div class="actions">
+      <span id="whoChip"></span>
+      <button class="btn" id="importBtn" style="display:none">Import from Excel</button>
+      <button class="btn" id="columnsBtn" style="display:none">Columns</button>
+      <button class="btn primary" id="addBtn">+ Add property</button>
+    </div>
+  </div>
+
+  <div class="assumptions" id="assumptions"></div>
+
+  <div class="tabs" id="tabs" role="tablist"></div>
+  <div class="filters">
+    <input type="search" id="search" placeholder="Search address, notes, comments…" aria-label="Search">
+    <select id="quickFilter" aria-label="Filter">
+      <option value="">Everything</option>
+      <option value="unsigned">Not signed off</option>
+      <option value="mine">Logged by me</option>
+      <option value="court">Court activity flagged</option>
+      <option value="sheriff">On sheriff sale</option>
+    </select>
+    <span class="sort-note" id="sortNote"></span>
+    <span class="shown" id="shown"></span>
+  </div>
+  <div class="table-wrap" id="tableWrap"><div class="empty">Loading…</div></div>
+</main>
+
+<div class="backdrop" id="backdrop"></div>
+<aside class="drawer" id="drawer" aria-label="Property details"></aside>
+
+<div class="modal-bg" id="whoModal">
+  <div class="modal" role="dialog" aria-labelledby="whoTitle">
+    <h2 id="whoTitle">Who's using the log?</h2>
+    <p class="lead">Your initials go on everything you add, comment or sign off.</p>
+    <div class="who-pick" id="whoPick"></div>
+    <div class="field" id="pinField" style="display:none">
+      <label for="pinInput">PIN</label>
+      <input type="password" id="pinInput" autocomplete="current-password" inputmode="numeric">
+    </div>
+    <div class="err" id="whoErr"></div>
+    <div class="bar">
+      <button class="btn" id="whoCancel">Just browsing</button>
+      <button class="btn primary" id="whoGo">Continue</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="addModal">
+  <div class="modal" role="dialog" aria-labelledby="addTitle">
+    <h2 id="addTitle">Add a property</h2>
+    <p class="lead">It's logged under your initials with today's date.</p>
+    <div class="grid two">
+      <div class="field wide"><label for="addAddress">Address *</label><input id="addAddress" placeholder="123 MAIN ST, CHERRY HILL, NJ"></div>
+      <div class="field"><label for="addStage">Table</label><select id="addStage"></select></div>
+      <div class="field"><label for="addTime">Stage</label><input id="addTime" placeholder="Writ, final judgment…"></div>
+      <div class="field"><label for="addDebt">Debt</label><input id="addDebt" inputmode="decimal"></div>
+      <div class="field"><label for="addZest">Zestimate</label><input id="addZest" inputmode="decimal"></div>
+      <div class="field"><label for="addOffer">Offer them net</label><input id="addOffer" inputmode="decimal"></div>
+      <div class="field"><label for="addLien">Tax or mortgage?</label><input id="addLien" list="lienTypes"></div>
+      <div class="field wide"><label for="addLink">OneDrive folder link</label><input id="addLink" placeholder="https://1drv.ms/…"></div>
+      <div class="field wide"><label for="addComment">First comment (optional)</label><textarea id="addComment" rows="3"></textarea></div>
+    </div>
+    <div class="err" id="addErr"></div>
+    <div class="bar">
+      <button class="btn" data-close="addModal">Cancel</button>
+      <button class="btn primary" id="addGo">Add property</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="passModal">
+  <div class="modal" role="dialog" aria-labelledby="passTitle">
+    <h2 id="passTitle">Pass on this property</h2>
+    <p class="lead" id="passLead"></p>
+    <div class="field"><label for="passReason">Why are we passing? (optional)</label><textarea id="passReason" rows="3" placeholder="Negative margin, listed for sale, condo dues…"></textarea></div>
+    <div class="bar">
+      <button class="btn" id="passCancel">Cancel</button>
+      <button class="btn primary" id="passGo">Move to Pass</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="importModal">
+  <div class="modal" role="dialog" aria-labelledby="importTitle">
+    <h2 id="importTitle">Import from Excel</h2>
+    <p class="lead">Pick the old workbook (Camden County Contact List.xlsx). Rows come in from UC, Priority, Sheriff Sale Track, Camden Search Log and Not Pursuing. Addresses already in the log are skipped, so importing twice adds nothing.</p>
+    <div class="field"><input type="file" id="importFile" accept=".xlsx"></div>
+    <div id="importResult" style="margin-top:10px;font-size:13px"></div>
+    <div class="err" id="importErr"></div>
+    <div class="bar">
+      <button class="btn" data-close="importModal">Close</button>
+      <button class="btn primary" id="importGo">Import</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="columnsModal">
+  <div class="modal wide" role="dialog" aria-labelledby="columnsTitle">
+    <h2 id="columnsTitle">Columns</h2>
+    <p class="lead">One layout for every table and everyone. Untick to hide a column; rename, reorder, or add your own. Hiding a built-in column keeps its data.</p>
+    <div id="colList"></div>
+    <div class="newcol">
+      <b style="font-size:13px">Add a column</b>
+      <div class="grid two" style="margin-top:8px">
+        <div class="field"><label for="ncName">Name</label><input id="ncName" placeholder="Beds / Baths, Visit status…"></div>
+        <div class="field"><label for="ncType">Type</label>
+          <select id="ncType">
+            <option value="text">Text</option><option value="dropdown">Dropdown</option><option value="person">Person (GC / BC / GL)</option>
+            <option value="date">Date</option><option value="money">Money</option><option value="number">Number</option>
+            <option value="checkbox">Checkbox</option><option value="link">Link</option>
+          </select></div>
+        <div class="field wide" id="ncOptsWrap" style="display:none"><label for="ncOpts">Dropdown choices, one per line</label><textarea id="ncOpts" rows="4" placeholder="Not visited&#10;No answer&#10;Talked to owner&#10;Interested"></textarea></div>
+      </div>
+      <div style="text-align:right;margin-top:8px"><button class="btn small" id="ncAdd">+ Add to the list</button></div>
+    </div>
+    <div class="err" id="colErr"></div>
+    <div class="bar">
+      <button class="btn" data-close="columnsModal">Cancel</button>
+      <button class="btn primary" id="colSave">Save columns</button>
+    </div>
+  </div>
+</div>
+
+<datalist id="lienTypes">
+  <option value="Mortgage"><option value="Tax"><option value="Condo Dues"><option value="HOA"><option value="Tax + Mortgage">
+</datalist>
+
+<div class="toast" id="toast"></div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const ID_KEY = "camdenLogIdentity";
+  const POLL_MS = 30000;
+
+  let data = null;           // { settings, users, reviewers, pinUsers, stages, properties }
+  let me = null;             // { user, pin, reviewer }
+  let stage = "log";
+  let sort = null;           // { key, dir }
+  let openId = null;
+  let pendingPass = null;    // { id, onCancel }
+  let editingAssumptions = false;
+  let commentsExpanded = false;
+  let visitBy = null; // who the visit form will log, defaults to you
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const money = n => n == null ? "" : (n < 0 ? "($" + Math.abs(Math.round(n)).toLocaleString() + ")" : "$" + Math.round(n).toLocaleString());
+  const pct = f => (Math.round(f * 10000) / 100) + "%";
+  const fmtDate = iso => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : (d.getMonth() + 1) + "/" + d.getDate() + "/" + d.getFullYear(); };
+  const fmtWhen = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString([], { month: "numeric", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }); };
+  const linkify = s => esc(s).replace(/https?:\/\/[^\s<]+/g, u => '<a href="' + u + '" target="_blank" rel="noopener">' + u + "</a>");
+  const avatar = (who, title) => {
+    const known = ["GC", "BC", "GL"].includes(who);
+    const label = known ? who : (who === "Imported" ? "XL" : String(who || "?").slice(0, 2).toUpperCase());
+    return '<span class="avatar ' + (known ? "av-" + who : "av-other") + '" title="' + esc(title || who) + '">' + esc(label) + "</span>";
+  };
+  const stageName = id => (data.stages.find(s => s.id === id) || {}).name || id;
+  const stageColor = id => "var(--st-" + id + ")";
+  const prop = id => data.properties.find(p => p.id === id);
+  const canSign = () => !!(me && data && (data.signers || []).includes(me.user));
+  const signerNames = () => (data.signers || []).join(" or ");
+  // Pursue / Track / Pass / Under Contract only take signed-off properties (GC or BC moving one in signs it off).
+  function signOffBlock(p, st) {
+    if (!(data.signoffStages || []).includes(st) || p.signedOffAt || canSign()) return "";
+    return stageName(st) + " needs a sign-off from " + signerNames() + " first";
+  }
+
+  try { me = JSON.parse(localStorage.getItem(ID_KEY) || "null"); } catch (e) { me = null; }
+  function saveMe() { try { me ? localStorage.setItem(ID_KEY, JSON.stringify(me)) : localStorage.removeItem(ID_KEY); } catch (e) {} }
+  try { stage = sessionStorage.getItem("camdenLogStage") || "log"; } catch (e) {}
+  // Column widths are per viewer (screens differ), kept in this browser only.
+  const WIDTH_KEY = "camdenLogColWidths";
+  let colWidths = {};
+  try { colWidths = JSON.parse(localStorage.getItem(WIDTH_KEY) || "{}") || {}; } catch (e) { colWidths = {}; }
+  function saveWidths() { try { localStorage.setItem(WIDTH_KEY, JSON.stringify(colWidths)); } catch (e) {} }
+  function widthAttr(key) {
+    const w = colWidths[key];
+    return w ? ' style="width:' + w + "px;min-width:" + w + "px;max-width:" + w + 'px"' : "";
+  }
+
+  // ---------- server ----------
+  async function api(method, url, body) {
+    const headers = { "X-Auth-Token": siteAuth.get() };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (me) { headers["X-Tracker-User"] = me.user; if (me.pin) headers["X-Tracker-Pin"] = me.pin; }
+    const r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    let out = {};
+    try { out = await r.json(); } catch (e) {}
+    if (!r.ok) {
+      const err = new Error(out.error || ("Request failed (" + r.status + ")"));
+      err.status = r.status; err.body = out;
+      if (r.status === 401 && /pick who|wrong pin/i.test(err.message)) { me = null; saveMe(); renderWho(); openWho(); }
+      throw err;
+    }
+    return out;
+  }
+  async function load() {
+    data = await api("GET", "/api/camden/log");
+    if (!data.stages.some(s => s.id === stage) && !(stage.startsWith("visit:") && data.users.includes(stage.slice(6)))) stage = "log";
+    if (me) me.reviewer = data.reviewers.includes(me.user);
+    renderAll();
+  }
+  function replaceProperty(p) {
+    const i = data.properties.findIndex(x => x.id === p.id);
+    if (i === -1) data.properties.push(p); else data.properties[i] = p;
+  }
+  function needMe() {
+    if (me) return true;
+    openWho();
+    toast("Pick who you are first");
+    return false;
+  }
+  async function patch(id, body) {
+    if (!needMe()) return null;
+    const before = prop(id) ? prop(id).stage : null;
+    try {
+      const { property } = await api("PATCH", "/api/camden/log/properties/" + id, body);
+      replaceProperty(property);
+      renderAll();
+      if (before === "log" && property.stage === "review" && !("stage" in body)) toast("Debt and Zestimate are in. Moved to To Review");
+      return property;
+    } catch (e) { toast(e.message, true); renderAll(); return null; }
+  }
+
+  // ---------- math (same as the Excel formulas) ----------
+  function calc(p) {
+    const s = data.settings;
+    const effDebt = p.worstCaseDebt != null ? p.worstCaseDebt : p.debt;
+    const usingWorst = p.worstCaseDebt != null;
+    const z = p.zestimate;
+    const sellPct = p.sellingPctOverride != null ? p.sellingPctOverride : s.sellingPct;
+    const reno = p.renoOverride != null ? p.renoOverride : s.renoDefault;
+    const offer = p.offerNet || 0;
+    const margin = z != null && effDebt != null ? z - effDebt : null;
+    const selling = z != null ? sellPct * z : null;
+    const profit = z != null ? z - (effDebt || 0) - selling - offer - reno : null;
+    const acq = z != null ? offer + (effDebt || 0) : null;
+    return { effDebt, usingWorst, z, sellPct, reno, offer, margin, selling, profit, acq };
+  }
+
+  // ---------- table ----------
+  const sortDate = v => { const t = Date.parse(v); return isNaN(t) ? null : t; };
+  const BUILTINS = {
+    address: { label: "Address", cls: "addr", get: p => p.address, html: p => esc(p.address) + '<span class="open-hint">Open ›</span>' },
+    time: { label: "Stage", cls: "trunc", get: p => p.timeSensitivity, html: p => esc(p.timeSensitivity) || addHint(), edit: { kind: "text", field: "timeSensitivity" } },
+    visits: { label: "Visited", get: p => { const v = latestVisit(p); return v ? v.date : null; }, html: p => visitsCell(p), edit: { kind: "visits" } },
+    assigned: { label: "Assigned to", get: p => (p.assignedTo || []).join(","), html: p => people(p.assignedTo), edit: { kind: "person", field: "assignedTo" } },
+    sheriff: { label: "Sheriff sale", get: p => sortDate(p.sheriffSaleDate), html: p => sheriffCell(p), edit: { kind: "text", field: "sheriffSaleDate" } },
+    upset: { label: "Upset", cls: "r num", get: p => p.upsetPrice, html: p => money(p.upsetPrice) || addHint(), edit: { kind: "money", field: "upsetPrice" } },
+    debt: { label: "Debt", cls: "r num", get: p => calc(p).effDebt, html: p => (calc(p).effDebt != null ? '<span class="entry">' + money(calc(p).effDebt) + "</span>" : addHint()) + (p.worstCaseDebt != null ? ' <span title="Worst case debt in use" style="color:var(--warn)">WC</span>' : ""), edit: { kind: "money", field: "debt" } },
+    zest: { label: "Zestimate", cls: "r num", get: p => p.zestimate, html: p => p.zestimate != null ? '<span class="entry">' + money(p.zestimate) + "</span>" : addHint(), edit: { kind: "money", field: "zestimate" } },
+    margin: { label: "Margin", cls: "r num", get: p => calc(p).margin, html: p => { const m = calc(p).margin; return m == null ? '<span class="muted">—</span>' : '<span class="' + (m < 0 ? "money-neg" : "") + '">' + money(m) + "</span>"; } },
+    offer: { label: "Offer net", cls: "r num", get: p => p.offerNet, html: p => p.offerNet != null ? '<span class="entry">' + money(p.offerNet) + "</span>" : addHint(), edit: { kind: "money", field: "offerNet" } },
+    profit: { label: "Profit", cls: "r num", get: p => calc(p).profit, html: p => { const v = calc(p).profit; return v == null ? "" : '<span class="' + (v < 0 ? "money-neg" : "money-pos") + '">' + money(v) + "</span>"; } },
+    acq: { label: "Acq. cost", cls: "r num", get: p => calc(p).acq, html: p => money(calc(p).acq) },
+    stage: { label: "Table", get: p => data.stages.findIndex(s => s.id === p.stage), html: p => '<span class="stage-pill" style="background:' + stageColor(p.stage) + '">' + esc(stageName(p.stage)) + "</span>", edit: { kind: "stage" } },
+    lien: { label: "Lien", get: p => p.lienType, html: p => esc(p.lienType) || addHint(), edit: { kind: "text", field: "lienType", list: "lienTypes" } },
+    docket: { label: "Docket #", get: p => p.docket || (p.court && p.court.docket), html: p => esc(p.docket || (p.court ? p.court.docket : "")) || addHint(), edit: { kind: "text", field: "docket" } },
+    court: { label: "Docket", get: p => p.court ? sortDate(p.court.latestActionDate) : null, html: p => courtCell(p) },
+    logged: { label: "Logged", get: p => sortDate(p.loggedAt || p.createdAt), html: p => stamp(p.loggedBy, p.loggedAt) },
+    signoff: { label: "Sign-off", get: p => p.signedOffAt ? sortDate(p.signedOffAt) : 0, html: p => p.signedOffAt ? stamp(p.signedOffBy, p.signedOffAt) : (canSign() ? '<button class="btn small good" data-signoff="' + p.id + '">Sign off</button>' : '<span class="pending">Pending</span>') },
+    comments: { label: "Notes", cls: "c", get: p => (p.comments || []).length, html: p => { const n = (p.comments || []).length; return '<span class="ccount' + (n ? " has" : "") + '" title="' + n + ' comments">' + chatIcon() + (n || "") + "</span>"; } }
+  };
+  // Pass-only and To-visit-only columns, outside the shared layout.
+  const REASON_COL = { key: "reason", label: "Why we passed", cls: "trunc", get: p => p.passReason, html: p => esc(p.passReason) || addHint(), edit: { kind: "text", field: "passReason" } };
+  const visitedCol = who => ({ key: "visited", label: "", cls: "c", get: () => 0, html: p => '<button class="btn small visited" data-visited="' + p.id + '" data-who="' + who + '" title="Stamp the visit and take it off ' + who + '’s list">✓ Visited</button>' });
+
+  const OPT_COLORS = ["#2a78d6", "#1f8a3a", "#c98a12", "#a33b3b", "#7b4bc4", "#0f8a8a", "#c4528a", "#6b6b66"];
+  function optColor(col, v) { const i = (col.options || []).indexOf(v); return OPT_COLORS[(i < 0 ? 7 : i) % OPT_COLORS.length]; }
+  // Sale date, plus a dot when it came from the Sheriff Sales data (amber = adjourned).
+  function sheriffCell(p) {
+    const a = p.sheriffAuto;
+    if (!p.sheriffSaleDate) return addHint();
+    if (!a) return esc(p.sheriffSaleDate);
+    const adj = /adjourn/i.test(a.status || "");
+    return '<span title="From Sheriff Sales: ' + esc(a.status || "listed") + (a.sheriffNumber ? " · " + esc(a.sheriffNumber) : "") + '">' +
+      '<span class="sheriff-dot' + (adj ? " adj" : "") + '"></span>' + esc(p.sheriffSaleDate) + "</span>";
+  }
+  // Visits: [{ id, by, date: "YYYY-MM-DD", note }]
+  function ymd(d) { if (!d) return ""; const [y, m, dd] = String(d).split("-"); return Number(m) + "/" + Number(dd) + "/" + y; }
+  function todayYmd() { const t = new Date(); return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0"); }
+  function sortedVisits(p) { return (p.visits || []).slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))); }
+  function latestVisit(p) { return sortedVisits(p)[0] || null; }
+  function visitsCell(p) {
+    const list = sortedVisits(p);
+    if (!list.length) return addHint();
+    const v = list[0];
+    const title = list.map(x => (x.by || "?") + " " + ymd(x.date) + (x.note ? " — " + x.note : "")).join("\n");
+    return '<span class="stamp" title="' + esc(title) + '">' + (v.by ? avatar(v.by) : "") + esc(ymd(v.date)) +
+      (list.length > 1 ? ' <span class="more">+' + (list.length - 1) + "</span>" : "") + "</span>";
+  }
+  function visitListHtml(p, compact) {
+    const list = sortedVisits(p);
+    if (!list.length) return '<div class="small" style="color:var(--ink-3);font-size:12.5px">No visits yet.</div>';
+    return '<div class="visit-list">' + list.map(v =>
+      '<div class="visit-row">' + (v.by ? avatar(v.by) : avatar("?")) + "<b>" + esc(v.by || "?") + "</b><span>" + esc(ymd(v.date)) + "</span>" +
+      (v.note ? '<span class="vnote">' + esc(v.note) + "</span>" : "") +
+      '<button class="icon-btn" data-delvisit="' + v.id + '" title="Remove this visit" aria-label="Remove this visit" style="font-size:15px;margin-left:auto">×</button></div>'
+    ).join("") + "</div>";
+  }
+  function visitFormHtml(prefix) {
+    const by = visitBy || (me ? me.user : data.users[0]);
+    return '<div class="visit-form"><span class="people-inline">' + data.users.map(u =>
+      '<button class="' + (u === by ? "on" : "") + '" data-vby="' + u + '">' + avatar(u) + esc(u) + "</button>").join("") + "</span>" +
+      '<input type="date" id="' + prefix + 'Date" value="' + todayYmd() + '" aria-label="Visit date">' +
+      '<input id="' + prefix + 'Note" placeholder="Note (optional): no answer, talked to owner…" aria-label="Visit note">' +
+      '<button class="btn small primary" data-addvisit="' + prefix + '">Log visit</button></div>';
+  }
+  function addHint() { return '<span class="add-hint">+</span>'; }
+  function people(list) {
+    list = list || [];
+    return list.length ? '<span class="avatars">' + list.map(u => avatar(u)).join("") + "</span>" : addHint();
+  }
+  function customHtml(col, v) {
+    if (v == null || v === "" || (Array.isArray(v) && !v.length) || v === false) return col.type === "checkbox" ? '<span class="chk">☐</span>' : addHint();
+    switch (col.type) {
+      case "money": return money(v);
+      case "number": return esc(Number(v).toLocaleString());
+      case "date": { const [y, m, d] = String(v).split("-"); return esc(Number(m) + "/" + Number(d) + "/" + y); }
+      case "dropdown": return '<span class="opt-pill" style="background:' + optColor(col, v) + '">' + esc(v) + "</span>";
+      case "person": return people(v);
+      case "checkbox": return '<span class="chk on">☑</span>';
+      case "link": return '<a href="' + esc(/^https?:/i.test(v) ? v : "https://" + v) + '" target="_blank" rel="noopener" data-nolink>Link ↗</a>';
+      default: return esc(v);
+    }
+  }
+  function customCol(def) {
+    const val = p => (p.custom || {})[def.id];
+    return {
+      key: def.id, label: def.name, custom: def,
+      cls: (def.type === "money" || def.type === "number" ? "r num" : def.type === "checkbox" ? "c" : def.type === "text" ? "trunc" : ""),
+      get: p => { const v = val(p); return Array.isArray(v) ? v.join(",") : v === true ? 1 : v; },
+      html: p => customHtml(def, val(p)),
+      edit: { kind: def.type, custom: def.id, options: def.options }
+    };
+  }
+  // The columns shown on a table: the shared layout, plus the view's extras.
+  function visibleColumns(view) {
+    const cols = [];
+    for (const def of data.columns) {
+      if (def.hidden) continue;
+      if (def.custom) { cols.push(customCol(def)); continue; }
+      const b = BUILTINS[def.id];
+      if (b) cols.push({ key: def.id, ...b, label: def.label || b.label });
+    }
+    if (view === "pass") cols.splice(1, 0, REASON_COL);
+    if (view.startsWith("visit:")) cols.splice(1, 0, visitedCol(view.slice(6)));
+    return cols;
+  }
+  function chatIcon() {
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+  }
+  function stamp(by, at) {
+    if (!by && !at) return '<span class="muted">—</span>';
+    return '<span class="stamp">' + (by ? avatar(by) : "") + esc(fmtDate(at)) + "</span>";
+  }
+  function courtCell(p) {
+    const c = p.court;
+    if (!c) return '<span class="muted">—</span>';
+    const d = c.latestActionDate || "";
+    return '<span class="' + (c.actionChanged ? "court-new" : "") + '" title="' + esc((c.docket ? c.docket + " · " : "") + (c.latestActionText || "No actions pulled yet")) + '">' + esc(d || (c.docket || "Linked")) + "</span>";
+  }
+  function pursueSelect(p) {
+    const v = p.pursue || "";
+    return '<select class="pursue-select pursue-' + v + '" data-pursue="' + p.id + '" aria-label="Pursue?">' +
+      ["", "Yes", "Maybe", "No"].map(o => '<option value="' + o + '"' + (o === v ? " selected" : "") + ">" + (o || "—") + "</option>").join("") + "</select>";
+  }
+  // No column sort = the team's manual (dragged) order. Rows never dragged sit
+  // below the dragged ones, newest logged first.
+  function defaultSort() { return { key: "manual", dir: 1 }; }
+  function manualCompare(a, b) {
+    const ra = typeof a.rank === "number", rb = typeof b.rank === "number";
+    if (ra && rb && a.rank !== b.rank) return a.rank - b.rank;
+    if (ra !== rb) return ra ? -1 : 1;
+    return (sortDate(b.loggedAt || b.createdAt) || 0) - (sortDate(a.loggedAt || a.createdAt) || 0);
+  }
+  const isVisit = view => view.startsWith("visit:");
+  const viewColor = view => isVisit(view) ? "var(--accent)" : stageColor(view);
+  const viewName = view => isVisit(view) ? view.slice(6) + " to visit" : stageName(view);
+  function inView(p, view) {
+    if (isVisit(view)) return p.stage !== "pass" && (p.assignedTo || []).includes(view.slice(6));
+    return p.stage === view;
+  }
+
+  function matchesSearch(p, q) {
+    if (!q) return true;
+    const custom = Object.values(p.custom || {}).map(v => Array.isArray(v) ? v.join(" ") : String(v));
+    const hay = [p.address, p.timeSensitivity, p.lienType, p.passReason, p.visitDate, p.sheriffSaleDate, p.docket,
+      (p.assignedTo || []).join(" "), (p.visits || []).map(v => (v.by || "") + " " + (v.note || "")).join(" "), p.court && p.court.docket, p.court && p.court.defendant]
+      .concat(custom, (p.comments || []).map(c => c.text)).join(" ").toLowerCase();
+    return q.split(/\s+/).every(w => hay.includes(w));
+  }
+  function matchesQuick(p, f) {
+    if (f === "unsigned") return !p.signedOffAt;
+    if (f === "mine") return me && p.loggedBy === me.user;
+    if (f === "court") return !!(p.court && p.court.actionChanged);
+    if (f === "sheriff") return !!p.sheriffAuto;
+    return true;
+  }
+  function filtered(view) {
+    const q = $("search").value.trim().toLowerCase();
+    const f = $("quickFilter").value;
+    return data.properties.filter(p => inView(p, view) && matchesSearch(p, q) && matchesQuick(p, f));
+  }
+
+  function renderTabs() {
+    const tab = (view, label, extraCls) => {
+      const n = filtered(view).length;
+      return '<button class="tab' + (extraCls || "") + (view === stage ? " active" : "") + '" role="tab" aria-selected="' + (view === stage) + '" data-stage="' + view + '" style="--stage-color:' + viewColor(view) + '">' +
+        (isVisit(view) ? avatar(view.slice(6)).replace('class="avatar', 'style="width:18px;height:18px;font-size:8px" class="avatar') : '<span class="dot" style="background:' + viewColor(view) + '"></span>') +
+        esc(label) + '<span class="count">' + n + "</span></button>";
+    };
+    $("tabs").innerHTML = data.stages.map(s => tab(s.id, s.name)).join("") +
+      '<span class="tab-sep" aria-hidden="true"></span>' +
+      data.users.map(u => tab("visit:" + u, u + " to visit", " visit")).join("");
+  }
+
+  // Full text on hover for columns that cut text off.
+  function cellTitle(c, p) {
+    if (!/trunc|addr/.test(c.cls || "") && !colWidths[c.key]) return "";
+    const v = c.get(p);
+    return typeof v === "string" && v ? ' title="' + esc(v) + '"' : "";
+  }
+
+  function renderTable() {
+    if (pop && !pop.keep) closePop();
+    const wrap = $("tableWrap");
+    wrap.style.setProperty("--stage-color", viewColor(stage));
+    const cols = visibleColumns(stage);
+    const s = sort && cols.some(c => c.key === sort.key) ? sort : defaultSort();
+    const manual = s.key === "manual";
+    const col = cols.find(c => c.key === s.key) || cols[0];
+    $("sortNote").innerHTML = manual ? "" : 'Sorted by ' + esc(col.label) + ' · <button class="linkish" id="manualOrder">Back to manual order</button>';
+    const rows = filtered(stage).sort((a, b) => {
+      if (manual) return manualCompare(a, b);
+      const x = col.get(a), y = col.get(b);
+      const xe = x == null || x === "", ye = y == null || y === "";
+      if (xe && ye) return 0; if (xe) return 1; if (ye) return -1; // blanks last either way
+      return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * s.dir;
+    });
+    $("shown").textContent = rows.length + " shown";
+    if (!rows.length) {
+      const any = data.properties.some(p => inView(p, stage));
+      wrap.innerHTML = '<div class="empty">' + (any ? "Nothing matches the search or filter." :
+        isVisit(stage) ? "Nothing assigned to " + esc(stage.slice(6)) + ". Assign properties in the “Assigned to” column of any table." :
+        "No properties in " + esc(stageName(stage)) + " yet." + (stage === "log" ? " Use “+ Add property” to log one." : "")) + "</div>";
+      return;
+    }
+    const canEdit = !!me;
+    const canDragRows = !!me && manual;
+    const canDragCols = !!(me && me.reviewer);
+    const layoutIds = new Set(data.columns.map(c => c.id));
+    wrap.innerHTML = '<table class="board"><thead><tr>' + cols.map(c =>
+      '<th class="' + (c.cls || "") + '" data-sort="' + c.key + '"' +
+      (canDragCols && c.key !== "address" && layoutIds.has(c.key) ? ' draggable="true" data-col="' + c.key + '" title="Drag to move this column for everyone"' : "") + widthAttr(c.key) + ' aria-sort="' + (c.key === s.key ? (s.dir > 0 ? "ascending" : "descending") : "none") + '">' + esc(c.label) +
+      (c.key === s.key ? '<span class="arrow">' + (s.dir > 0 ? "▲" : "▼") + "</span>" : "") +
+      '<span class="col-resize" data-resize="' + c.key + '" title="Drag to resize · double-click to fit"></span></th>').join("") +
+      "</tr></thead><tbody>" + rows.map(p =>
+        '<tr data-id="' + p.id + '"' + (p.id === openId ? ' class="open"' : "") + (canEdit ? ' draggable="true"' : "") + ">" + cols.map((c, ci) =>
+          '<td class="' + (c.cls || "") + (colWidths[c.key] ? " sized" : "") + '"' + widthAttr(c.key) + cellTitle(c, p) + (c.edit && canEdit ? ' data-edit="' + c.key + '"' : "") + ">" +
+          (ci === 0 && canEdit ? '<span class="drag-handle" title="' + (canDragRows ? "Drag up or down to reorder, or onto a tab to move it" : "Drag onto a tab to move it (reordering works in manual order)") + '">⋮⋮</span>' : "") +
+          c.html(p) + "</td>").join("") + "</tr>"
+      ).join("") + "</tbody></table>";
+    if (pop && pop.keep) {
+      // The person picker stays open while it saves; point it at the redrawn cell.
+      const td = wrap.querySelector('tr[data-id="' + pop.rowId + '"] td[data-edit="' + pop.colKey + '"]');
+      if (td) { pop.td = td; td.classList.add("editing"); } else closePop();
+    }
+  }
+
+  function renderAssumptions() {
+    const s = data.settings;
+    const rev = me && me.reviewer;
+    const box = $("assumptions");
+    if (editingAssumptions && rev) {
+      box.innerHTML = '<span class="label">Assumptions</span>' +
+        '<label>Selling costs <input id="asPct" value="' + esc(Math.round(s.sellingPct * 10000) / 100) + '" inputmode="decimal"> %</label>' +
+        '<label>Reno budget $<input id="asReno" value="' + esc(s.renoDefault) + '" inputmode="decimal"></label>' +
+        '<button class="btn small primary" id="asSave">Save</button><button class="btn small" id="asCancel">Cancel</button>' +
+        '<span class="note">Changes every property that has no override.</span>';
+      return;
+    }
+    box.innerHTML = '<span class="label">Assumptions on every property</span>' +
+      '<span>Selling costs <span class="val">' + pct(s.sellingPct) + "</span></span>" +
+      '<span>Reno budget <span class="val">' + money(s.renoDefault) + "</span></span>" +
+      '<span class="note">Override either one inside a property.' + (s.updatedBy ? " Last changed by " + esc(s.updatedBy) + " on " + esc(fmtDate(s.updatedAt)) + "." : "") + "</span>" +
+      (rev ? '<button class="btn small" id="asEdit" style="margin-left:auto">Edit</button>'
+           : '<span class="lock" style="margin-left:auto">🔒 Only ' + esc(data.reviewers.join(" and ")) + " can change these</span>");
+  }
+
+  function renderWho() {
+    const chip = $("whoChip");
+    if (!me) { chip.innerHTML = '<button class="btn" id="whoOpen">Pick who you are</button>'; }
+    else chip.innerHTML = '<span class="who">' + avatar(me.user) + "<b>" + esc(me.user) + '</b><button class="linkish" id="whoOpen">Switch</button></span>';
+    $("importBtn").style.display = me && me.reviewer ? "" : "none";
+    $("columnsBtn").style.display = me && me.reviewer ? "" : "none";
+  }
+
+  function renderAll() {
+    if (!data) return;
+    renderWho();
+    renderAssumptions();
+    renderTabs();
+    renderTable();
+    if (openId) {
+      const active = document.activeElement;
+      if (!active || !$("drawer").contains(active) || active.tagName === "BUTTON") renderDrawer();
+    }
+  }
+
+  // ---------- side panel ----------
+  function openDrawer(id) {
+    if (id !== openId) { commentsExpanded = false; visitBy = null; }
+    openId = id;
+    renderDrawer();
+    $("drawer").classList.add("show");
+    $("backdrop").classList.add("show");
+    renderTable();
+  }
+  function closeDrawer() {
+    openId = null;
+    $("drawer").classList.remove("show");
+    $("backdrop").classList.remove("show");
+    renderTable();
+  }
+
+  function numField(p, key, label, hint) {
+    const v = p[key];
+    const entry = ["debt", "zestimate", "offerNet"].includes(key) ? ' class="entry"' : "";
+    return '<div class="field"><label for="f_' + key + '">' + esc(label) + '</label><input id="f_' + key + '"' + entry + ' data-field="' + key + '" data-kind="money" inputmode="decimal" value="' + esc(v == null ? "" : money(v)) + '" placeholder="' + esc(hint || "") + '"></div>';
+  }
+  function textField(p, key, label, opts) {
+    opts = opts || {};
+    return '<div class="field' + (opts.wide ? " wide" : "") + '"><label for="f_' + key + '">' + esc(label) + "</label>" +
+      (opts.area ? '<textarea id="f_' + key + '" data-field="' + key + '" rows="2">' + esc(p[key]) + "</textarea>"
+                 : '<input id="f_' + key + '" data-field="' + key + '" value="' + esc(p[key]) + '"' + (opts.list ? ' list="' + opts.list + '"' : "") + ' placeholder="' + esc(opts.ph || "") + '">') +
+      (opts.hint ? '<div class="hint">' + opts.hint + "</div>" : "") + "</div>";
+  }
+
+  function sheriffNote(p) {
+    const a = p.sheriffAuto;
+    if (!a) return "";
+    return '<span class="sheriff-note"><span class="sheriff-dot' + (/adjourn/i.test(a.status || "") ? " adj" : "") + '"></span>Sheriff Sales: <b>' + esc(a.status || "listed") + "</b>" +
+      (a.upset != null ? " · upset " + money(a.upset) : "") + (a.sheriffNumber ? " · " + esc(a.sheriffNumber) : "") +
+      (a.url ? ' · <a href="' + esc(a.url) + '" target="_blank" rel="noopener">CivilView ↗</a>' : "") +
+      "<br>Updates on its own when the listing changes (synced " + esc(fmtDate(a.syncedAt)) + ").</span>";
+  }
+
+  // Editors for the team-made columns (all of them, hidden or not).
+  function teamColumnsHtml(p) {
+    const defs = data.columns.filter(c => c.custom);
+    if (!defs.length) return "";
+    const v = id => (p.custom || {})[id];
+    return '<div class="section"><h3>Team columns</h3><div class="grid two">' + defs.map(c => {
+      const id = "cf_" + c.id, val = v(c.id);
+      let input;
+      if (c.type === "dropdown") input = '<select id="' + id + '" data-custom="' + c.id + '"><option value=""></option>' + (c.options || []).map(o => '<option' + (o === val ? " selected" : "") + ">" + esc(o) + "</option>").join("") + "</select>";
+      else if (c.type === "person") input = '<span class="people-inline">' + data.users.map(u => '<button class="' + ((val || []).includes(u) ? "on" : "") + '" data-cperson="' + c.id + '" data-u="' + u + '">' + avatar(u) + esc(u) + "</button>").join("") + "</span>";
+      else if (c.type === "checkbox") input = '<label style="display:flex;gap:8px;align-items:center;padding-top:4px"><input type="checkbox" style="width:auto" id="' + id + '" data-custom="' + c.id + '"' + (val ? " checked" : "") + "> Yes</label>";
+      else if (c.type === "date") input = '<input type="date" id="' + id + '" data-custom="' + c.id + '" value="' + esc(val || "") + '">';
+      else input = '<input id="' + id + '" data-custom="' + c.id + '" data-kind="' + c.type + '" value="' + esc(val == null ? "" : (c.type === "money" ? money(val) : val)) + '"' + (c.type === "money" || c.type === "number" ? ' inputmode="decimal"' : "") + ">";
+      return '<div class="field' + (c.type === "text" || c.type === "link" ? " wide" : "") + '"><label for="' + id + '">' + esc(c.name) + (c.hidden ? " (hidden column)" : "") + "</label>" + input + "</div>";
+    }).join("") + "</div></div>";
+  }
+
+  function renderDrawer() {
+    const p = prop(openId);
+    const d = $("drawer");
+    if (!p) { closeDrawer(); return; }
+    d.style.setProperty("--stage-color", stageColor(p.stage));
+    const c = calc(p);
+    const s = data.settings;
+    const rev = me && me.reviewer;
+
+    const signoff = p.signedOffAt
+      ? '<span class="stamp">' + avatar(p.signedOffBy) + "Signed off by <b>" + esc(p.signedOffBy) + "</b> " + esc(fmtDate(p.signedOffAt)) + "</span>" + (canSign() ? ' <button class="linkish" data-unsign="' + p.id + '">Undo</button>' : "")
+      : (canSign() ? '<button class="btn small good" data-signoff="' + p.id + '">Sign off</button>' : '<span class="pending">Waiting on ' + esc(signerNames()) + " to sign off</span>");
+
+    const court = p.court;
+    const courtHtml = court
+      ? '<div class="court"><div class="row1"><b>' + esc(court.docket || "Docket not found yet") + "</b>" +
+          '<span class="pill ' + (String(court.status).toUpperCase() === "OPEN" ? "pursue-Yes" : "pursue-") + '">' + esc(court.status || "—") + "</span>" +
+          '<span class="small">Instrument ' + esc(court.instrumentNumber) + " · filed " + esc(court.filingDate) + " · " + esc(court.town) + "</span></div>" +
+          "<div>" + esc(court.plaintiff) + " v. " + esc(court.defendant) + "</div>" +
+          '<div class="action"><b>Latest action</b> ' + (court.latestActionDate ? '<span class="' + (court.actionChanged ? "court-new" : "") + '">' + esc(court.latestActionDate) + (court.actionChanged ? " · new" : "") + "</span>" : "") +
+          (court.actionCount ? ' <span class="small">(' + court.actionCount + " total)</span>" : "") +
+          "<div>" + esc(court.latestActionText || "No court actions pulled yet. Run the court status script on the Camden Pipeline page.") + "</div></div>" +
+          '<div class="small" style="margin-top:8px">' + (court.auto ? "Matched automatically by address (" + esc(court.caseAddress) + "). " : "Linked by hand. ") +
+          '<button class="linkish" data-unlink="' + p.id + '">Not this case</button> · <button class="linkish" data-relink="' + p.id + '">Use a different case #</button></div></div>'
+      : '<div class="court"><div class="small">' + (p.caseLink === "none" ? "Marked as having no pipeline case. " : (p.caseLink ? "Case " + esc(p.caseLink) + " isn't in the Camden pipeline data. " : "No Camden pipeline case matched this address. ")) + "</div>" +
+          '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="caseInput" placeholder="Instrument #"><button class="btn small" data-setcase="' + p.id + '">Link case</button>' +
+          (p.caseLink ? '<button class="linkish" data-autocase="' + p.id + '">Match by address again</button>' : "") + "</div></div>";
+
+    const top = (p.comments || []).filter(x => !x.parentId).sort((a, b) => b.at.localeCompare(a.at));
+    const repliesOf = id => (p.comments || []).filter(x => x.parentId === id).sort((a, b) => a.at.localeCompare(b.at));
+    const canDel = x => me && (x.author === me.user || me.reviewer);
+    const cmt = (x, isReply) =>
+      '<div class="cmt' + (isReply ? " reply" : "") + '"><div class="cmt-head">' + avatar(x.author) + '<span class="name">' + esc(x.author === "Imported" ? "Imported from Excel" : x.author) + '</span><span class="when">' + esc(fmtWhen(x.at)) + "</span>" +
+        (canDel(x) ? '<button class="icon-btn del" title="Delete comment" aria-label="Delete comment" data-delc="' + x.id + '" style="font-size:16px">×</button>' : "") + "</div>" +
+        '<div class="cmt-text">' + linkify(x.text) + "</div>" +
+        (!isReply ? '<div class="cmt-actions"><button class="linkish" data-reply="' + x.id + '">Reply</button></div>' : "") + "</div>";
+    const SHOW = 3;
+    const shownTop = commentsExpanded ? top : top.slice(0, SHOW);
+    const thread = shownTop.map(x => {
+      const reps = repliesOf(x.id);
+      return '<div>' + cmt(x, false) + (reps.length ? '<div class="replies">' + reps.map(r => cmt(r, true)).join("") + "</div>" : "") +
+        '<div class="reply-box" id="rb_' + x.id + '" hidden><div class="composer"><textarea placeholder="Write a reply…" data-replyto="' + x.id + '"></textarea><div class="bar"><button class="btn small" data-replycancel="' + x.id + '">Cancel</button><button class="btn small primary" data-replysend="' + x.id + '">Reply</button></div></div></div></div>';
+    }).join("");
+
+    const history = (p.history || []).slice().reverse();
+
+    d.innerHTML =
+      '<div class="drawer-head"><input class="addr-input" data-field="address" value="' + esc(p.address) + '" aria-label="Address">' +
+        '<button class="icon-btn" id="drawerClose" aria-label="Close">×</button></div>' +
+      '<div class="drawer-body">' +
+        '<div class="meta-row">' +
+          '<label>Table <select data-stage-select="' + p.id + '">' + data.stages.map(s2 => '<option value="' + s2.id + '"' + (s2.id === p.stage ? " selected" : "") + ">" + esc(s2.name) + "</option>").join("") + "</select></label>" +
+          (p.oneDriveLink ? '<a href="' + esc(p.oneDriveLink) + '" target="_blank" rel="noopener" class="linkish">Open OneDrive folder ↗</a>' : "") +
+        "</div>" +
+        '<div class="meta-row"><span class="stamp">' + (p.loggedBy ? avatar(p.loggedBy) + "Logged by <b>" + esc(p.loggedBy) + "</b> " : "Logged ") + esc(fmtDate(p.loggedAt || p.createdAt)) + "</span>" + signoff + "</div>" +
+        '<div class="meta-row"><span>Assigned to</span><span class="people-inline">' + data.users.map(u =>
+          '<button class="' + ((p.assignedTo || []).includes(u) ? "on" : "") + '" data-assign="' + u + '">' + avatar(u) + esc(u) + "</button>").join("") + "</span>" +
+          "</div>" +
+        '<div class="section"><h3>Visits (' + (p.visits || []).length + ")</h3>" + visitListHtml(p) + visitFormHtml("dv") + "</div>" +
+        (p.stage === "pass" ? '<div class="section">' + textField(p, "passReason", "Why we passed", { area: true, wide: true }) + "</div>" : "") +
+        '<div class="section"><h3>Comments' + (top.length ? " (" + (p.comments || []).length + ")" : "") + "</h3>" +
+          '<div class="composer"><textarea id="newComment" placeholder="' + (me ? "Write an update…" : "Pick who you are to comment") + '"></textarea><div class="bar"><button class="btn primary small" id="postComment">Post</button></div></div>' +
+          '<div class="thread">' + (thread || '<div class="small" style="color:var(--ink-3);font-size:12.5px">No comments yet.</div>') + "</div>" +
+          (top.length > SHOW ? '<div style="margin-top:8px"><button class="linkish" id="toggleComments">' + (commentsExpanded ? "Show fewer" : "Show all " + top.length + " threads") + "</button></div>" : "") +
+        "</div>" +
+
+        '<div class="section"><h3>Numbers</h3><div class="math">' +
+          '<div class="big"><div><span>Profit</span><b class="' + (c.profit == null ? "" : c.profit < 0 ? "money-neg" : "money-pos") + '">' + (c.profit == null ? "—" : money(c.profit)) + "</b></div>" +
+          "<div><span>Margin</span><b>" + (c.margin == null ? "—" : money(c.margin)) + "</b></div>" +
+          "<div><span>Acquisition cost</span><b>" + (c.acq == null ? "—" : money(c.acq)) + "</b></div></div>" +
+          (c.z == null ? '<div class="small" style="color:var(--ink-3);font-size:12.5px">Enter a Zestimate to see profit.</div>' :
+          "<table>" +
+            "<tr><td>Zestimate</td><td class=\"r\">" + money(c.z) + "</td></tr>" +
+            "<tr><td>− " + (c.usingWorst ? "Worst case debt" : "Debt") + "</td><td class=\"r\">" + money(-(c.effDebt || 0)) + "</td></tr>" +
+            "<tr><td>− Selling costs (" + pct(c.sellPct) + (p.sellingPctOverride != null ? ", override" : "") + ")</td><td class=\"r\">" + money(-c.selling) + "</td></tr>" +
+            "<tr><td>− Offer them net</td><td class=\"r\">" + money(-c.offer) + "</td></tr>" +
+            "<tr><td>− Reno budget" + (p.renoOverride != null ? " (override)" : "") + "</td><td class=\"r\">" + money(-c.reno) + "</td></tr>" +
+            '<tr class="total"><td>Profit</td><td class="r">' + money(c.profit) + "</td></tr></table>") +
+        "</div>" +
+        '<div class="grid" style="margin-top:10px">' +
+          numField(p, "debt", "Debt") + numField(p, "zestimate", "Zestimate") + numField(p, "worstCaseDebt", "Worst case debt", "Blank = use Debt") +
+          numField(p, "offerNet", "Offer them net") + numField(p, "renoOverride", "Reno override", money(s.renoDefault) + " default") +
+          '<div class="field"><label for="f_sellingPctOverride">Selling cost override</label><input id="f_sellingPctOverride" data-field="sellingPctOverride" data-kind="pct" inputmode="decimal" value="' + esc(p.sellingPctOverride == null ? "" : pct(p.sellingPctOverride)) + '" placeholder="' + pct(s.sellingPct) + ' default"></div>' +
+        "</div></div>" +
+
+        '<div class="section"><h3>Details</h3><div class="grid two">' +
+          textField(p, "timeSensitivity", "Stage", { wide: true, ph: "Writ 11/20, final judgment, no update since May…" }) +
+          textField(p, "lienType", "Tax or mortgage?", { list: "lienTypes" }) +
+          textField(p, "docket", "Docket #", { ph: "e.g. F-012345-26" }) +
+          textField(p, "sheriffSaleDate", "Sheriff sale date", { ph: "1/6/2027 or none yet", hint: sheriffNote(p) }) +
+          numField(p, "upsetPrice", "Upset price") +
+          textField(p, "oneDriveLink", "OneDrive folder link", { wide: true, ph: "https://1drv.ms/…" }) +
+        "</div></div>" +
+
+        teamColumnsHtml(p) +
+        '<div class="section"><h3>Court case</h3>' + courtHtml + "</div>" +
+
+        '<div class="section"><details class="history"><summary>History (' + history.length + ")</summary><ul>" +
+          history.map(h => "<li>" + esc(fmtWhen(h.at)) + " — <b>" + esc(h.by) + "</b> " + esc(h.text) + "</li>").join("") + "</ul></details></div>" +
+        (rev ? '<div class="section"><button class="btn small danger" data-delete="' + p.id + '">Delete property</button></div>' : "") +
+      "</div>";
+  }
+
+  // ---------- actions ----------
+  function askPass(p, onCancel) {
+    if (!needMe()) { if (onCancel) onCancel(); return; }
+    const blocked = signOffBlock(p, "pass");
+    if (blocked) { toast(blocked, true); if (onCancel) onCancel(); return; }
+    pendingPass = { id: p.id, onCancel };
+    $("passLead").textContent = p.address + " moves to the Pass table.";
+    $("passReason").value = p.passReason || "";
+    showModal("passModal");
+    setTimeout(() => $("passReason").focus(), 30);
+  }
+  function setPursue(p, v, onCancel) {
+    if (v === "No") return askPass(p, onCancel);
+    patch(p.id, { pursue: v }).then(np => { if (np && np.stage !== stage && p.stage === "pass") toast("Moved back to " + stageName(np.stage)); });
+  }
+  function setStage(p, st, onCancel) {
+    if (st === p.stage) return;
+    const blocked = signOffBlock(p, st);
+    if (blocked) { toast(blocked, true); if (onCancel) onCancel(); return; }
+    if (st === "pass") return askPass(p, onCancel);
+    patch(p.id, { stage: st }).then(np => { if (np) toast("Moved to " + stageName(st)); });
+  }
+  async function signoff(id, undo) {
+    if (!needMe()) return;
+    try {
+      const before = prop(id) ? prop(id).stage : null;
+      const { property } = await api("POST", "/api/camden/log/properties/" + id + "/signoff", { undo: !!undo });
+      replaceProperty(property); renderAll();
+      if (undo && before !== property.stage) toast("Sign-off removed. Moved back to To Review");
+    } catch (e) { toast(e.message, true); }
+  }
+  async function postComment(text, parentId) {
+    if (!needMe() || !text.trim()) return false;
+    try {
+      const { property } = await api("POST", "/api/camden/log/properties/" + openId + "/comments", { text, parentId: parentId || null });
+      replaceProperty(property); renderAll(); renderDrawer();
+      return true;
+    } catch (e) { toast(e.message, true); return false; }
+  }
+
+  // Save a panel field when it loses focus (or Enter in a one-line input).
+  async function saveField(input) {
+    const p = prop(openId);
+    if (!p) return;
+    const key = input.dataset.field;
+    let value = input.value;
+    const kind = input.dataset.kind;
+    const current = p[key];
+    const shown = kind === "money" ? (current == null ? "" : money(current)) : kind === "pct" ? (current == null ? "" : pct(current)) : (current || "");
+    if (value.trim() === String(shown).trim()) return;
+    if (kind === "money") value = value.replace(/^\((.*)\)$/, "-$1");
+    const np = await patch(p.id, { [key]: value });
+    if (np) {
+      renderDrawer();
+      const again = $("drawer").querySelector('[data-field="' + key + '"]');
+      if (again) { again.classList.add("saved"); setTimeout(() => again.classList.remove("saved"), 1200); }
+    }
+  }
+
+  // ---------- in-table cell editor ----------
+  let pop = null; // { el, td, id, col }
+  function closePop() {
+    if (!pop) return;
+    pop.el.remove();
+    if (pop.td) pop.td.classList.remove("editing");
+    pop = null;
+  }
+  function saveCell(id, edit, value) {
+    return patch(id, edit.custom ? { custom: { [edit.custom]: value } } : { [edit.field]: value });
+  }
+  function openPop(td) {
+    closePop();
+    const tr = td.closest("tr[data-id]");
+    const p = prop(tr.dataset.id);
+    const col = visibleColumns(stage).find(c => c.key === td.dataset.edit);
+    if (!p || !col || !col.edit || !needMe()) return;
+    const edit = col.edit;
+    const cur = edit.custom ? (p.custom || {})[edit.custom] : p[edit.field];
+
+    if (edit.kind === "checkbox") { saveCell(p.id, edit, !cur); return; }
+
+    const el = document.createElement("div");
+    el.className = "pop";
+    if (edit.kind === "person") {
+      const list = (cur || []).slice();
+      el.innerHTML = '<div class="people">' + data.users.map(u => '<button class="' + (list.includes(u) ? "on" : "") + '" data-u="' + u + '">' + avatar(u) + esc(u) + "</button>").join("") + "</div>" +
+        '<div class="hint">Click to add or remove. Click outside to close.</div>';
+      el.addEventListener("click", e => {
+        const b = e.target.closest("[data-u]"); if (!b) return;
+        const u = b.dataset.u; const i = list.indexOf(u);
+        if (i === -1) list.push(u); else list.splice(i, 1);
+        b.classList.toggle("on");
+        saveCell(p.id, edit, list.slice());
+      });
+    } else if (edit.kind === "visits") {
+      visitBy = me.user;
+      const draw = () => {
+        const fresh = prop(p.id) || p;
+        el.innerHTML = '<div style="font-weight:700;font-size:12.5px;margin-bottom:6px">Visits</div>' + visitListHtml(fresh) +
+          '<div style="border-top:1px solid var(--hairline);margin:8px 0"></div>' + visitFormHtml("pv");
+      };
+      draw();
+      el.style.maxWidth = "380px";
+      el.addEventListener("click", e => {
+        const vb = e.target.closest("[data-vby]");
+        if (vb) { visitBy = vb.dataset.vby; el.querySelectorAll("[data-vby]").forEach(b => b.classList.toggle("on", b === vb)); return; }
+        const add = e.target.closest("[data-addvisit]");
+        if (add) {
+          const date = el.querySelector("#pvDate").value, note = el.querySelector("#pvNote").value;
+          closePop();
+          patch(p.id, { addVisit: { by: visitBy, date, note } }).then(np => { if (np) toast("Visit logged for " + visitBy); });
+          return;
+        }
+        const del = e.target.closest("[data-delvisit]");
+        if (del && confirm("Remove this visit?")) { closePop(); patch(p.id, { removeVisit: del.dataset.delvisit }); }
+      });
+      el.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "pvNote") el.querySelector("[data-addvisit]").click(); });
+    } else if (edit.kind === "stage") {
+      el.innerHTML = '<div class="opts">' + data.stages.map(st => {
+        const locked = signOffBlock(p, st.id);
+        return '<button data-st="' + st.id + '"' + (st.id === p.stage || locked ? ' disabled style="opacity:.45;cursor:not-allowed"' : "") + (locked ? ' title="' + esc(locked) + '"' : "") + '><span class="stage-pill" style="background:' + stageColor(st.id) + '">' + esc(st.name) + "</span>" +
+          (locked ? ' <span style="font-size:11.5px;color:var(--ink-3)">🔒 needs ' + esc(signerNames()) + " sign-off</span>" : "") + "</button>";
+      }).join("") + "</div>" +
+        '<div class="hint">Move this property to another table.</div>';
+      el.addEventListener("click", e => {
+        const b = e.target.closest("[data-st]"); if (!b || b.disabled) return;
+        closePop(); setStage(p, b.dataset.st);
+      });
+    } else if (edit.kind === "dropdown") {
+      el.innerHTML = '<div class="opts">' + (edit.options || []).map(o => '<button data-o="' + esc(o) + '"><span class="opt-pill" style="background:' + optColor(col.custom, o) + '">' + esc(o) + "</span></button>").join("") +
+        '<button data-o=""><span style="color:var(--ink-3);font-size:12.5px;padding:2px 6px">Clear</span></button></div>' +
+        ((edit.options || []).length ? "" : '<div class="hint">No choices yet. Add them under Columns.</div>');
+      el.addEventListener("click", e => {
+        const b = e.target.closest("[data-o]"); if (!b) return;
+        closePop(); saveCell(p.id, edit, b.dataset.o);
+      });
+    } else {
+      const isMoney = edit.kind === "money" || edit.kind === "number";
+      const type = edit.kind === "date" ? "date" : "text";
+      el.innerHTML = '<input type="' + type + '"' + (isMoney ? ' inputmode="decimal"' : "") + (edit.list ? ' list="' + edit.list + '"' : "") + ' value="' + esc(cur == null ? "" : cur) + '">' +
+        '<div class="hint">Enter to save · Esc to cancel</div>';
+      const input = el.querySelector("input");
+      let done = false;
+      const commit = () => {
+        if (done) return; done = true;
+        const v = input.value;
+        closePop();
+        if (String(v) !== String(cur == null ? "" : cur)) saveCell(p.id, edit, v);
+      };
+      input.addEventListener("keydown", e => {
+        if (e.key === "Enter") { e.preventDefault(); commit(); }
+        if (e.key === "Escape") { done = true; closePop(); e.stopPropagation(); }
+      });
+      input.addEventListener("blur", () => setTimeout(commit, 0));
+      if (type === "date") input.addEventListener("change", commit);
+    }
+    document.body.appendChild(el);
+    const r = td.getBoundingClientRect();
+    const w = Math.max(r.width, 220);
+    el.style.minWidth = w + "px";
+    el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8)) + "px";
+    const below = r.bottom + 4;
+    el.style.top = (below + el.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - el.offsetHeight - 4) : below) + "px";
+    td.classList.add("editing");
+    pop = { el, td, keep: edit.kind === "person", rowId: p.id, colKey: col.key };
+    const focus = el.querySelector("input");
+    if (focus) { focus.focus(); if (focus.type === "text") focus.select(); }
+  }
+
+  // ---------- column manager (reviewers) ----------
+  let colDraft = [];
+  const TYPE_NAMES = { text: "Text", number: "Number", money: "Money", date: "Date", dropdown: "Dropdown", person: "Person", checkbox: "Checkbox", link: "Link" };
+  function openColumns() {
+    colDraft = data.columns.map(c => ({ ...c, options: c.options ? c.options.slice() : undefined }));
+    $("colErr").textContent = "";
+    $("ncName").value = ""; $("ncOpts").value = ""; $("ncType").value = "text"; $("ncOptsWrap").style.display = "none";
+    renderColList();
+    showModal("columnsModal");
+  }
+  function renderColList() {
+    $("colList").innerHTML = colDraft.map((c, i) => {
+      const b = BUILTINS[c.id];
+      const locked = c.id === "address";
+      const label = c.custom ? c.name : (c.label || (b ? b.label : c.id));
+      return '<div class="colrow' + (c.hidden ? " hidden-col" : "") + '" data-i="' + i + '">' +
+        '<span class="moves"><button data-up="' + i + '" ' + (i <= 1 ? "disabled" : "") + ' aria-label="Move up">↑</button><button data-down="' + i + '" ' + (locked || i === colDraft.length - 1 ? "disabled" : "") + ' aria-label="Move down">↓</button></span>' +
+        '<input type="checkbox" data-show="' + i + '" ' + (c.hidden ? "" : "checked") + (locked ? " disabled" : "") + ' aria-label="Show ' + esc(label) + '">' +
+        '<input type="text" data-name="' + i + '" value="' + esc(label) + '"' + (b && !c.label ? ' placeholder="' + esc(b.label) + '"' : "") + ">" +
+        '<span class="type">' + (c.custom ? esc(TYPE_NAMES[c.type]) + (c.type === "dropdown" ? ' · <button class="linkish" data-opts="' + i + '">choices</button>' : "") : "Built-in") + "</span>" +
+        (c.custom ? '<button class="icon-btn" data-del="' + i + '" title="Delete column" aria-label="Delete column" style="font-size:18px">×</button>' : "<span></span>") + "</div>";
+    }).join("");
+  }
+  function wireColumns() {
+    $("colList").addEventListener("click", e => {
+      const t = e.target;
+      const up = t.closest("[data-up]"), down = t.closest("[data-down]"), del = t.closest("[data-del]"), opts = t.closest("[data-opts]");
+      if (up) { const i = +up.dataset.up; [colDraft[i - 1], colDraft[i]] = [colDraft[i], colDraft[i - 1]]; renderColList(); }
+      if (down) { const i = +down.dataset.down; [colDraft[i + 1], colDraft[i]] = [colDraft[i], colDraft[i + 1]]; renderColList(); }
+      if (del) {
+        const i = +del.dataset.del;
+        if (confirm("Delete the “" + colDraft[i].name + "” column? Its values on every property go with it.")) { colDraft.splice(i, 1); renderColList(); }
+      }
+      if (opts) {
+        const c = colDraft[+opts.dataset.opts];
+        const v = prompt("Choices for " + c.name + ", separated by commas:", (c.options || []).join(", "));
+        if (v !== null) { c.options = v.split(",").map(x => x.trim()).filter(Boolean); }
+      }
+    });
+    $("colList").addEventListener("change", e => {
+      const sh = e.target.closest("[data-show]");
+      if (sh) { colDraft[+sh.dataset.show].hidden = !sh.checked; renderColList(); }
+    });
+    $("colList").addEventListener("input", e => {
+      const nm = e.target.closest("[data-name]"); if (!nm) return;
+      const c = colDraft[+nm.dataset.name];
+      if (c.custom) c.name = nm.value;
+      else { const b = BUILTINS[c.id]; c.label = nm.value.trim() && nm.value.trim() !== (b && b.label) ? nm.value.trim() : undefined; }
+    });
+    $("ncType").addEventListener("change", () => { $("ncOptsWrap").style.display = $("ncType").value === "dropdown" ? "" : "none"; });
+    $("ncAdd").addEventListener("click", () => {
+      const name = $("ncName").value.trim();
+      if (!name) { $("colErr").textContent = "Give the new column a name"; return; }
+      const type = $("ncType").value;
+      const col = { custom: true, name, type };
+      if (type === "dropdown") col.options = $("ncOpts").value.split(/\n|,/).map(x => x.trim()).filter(Boolean);
+      colDraft.push(col);
+      $("ncName").value = ""; $("ncOpts").value = ""; $("colErr").textContent = "";
+      renderColList();
+      $("colList").lastElementChild.scrollIntoView({ block: "nearest" });
+    });
+    $("colSave").addEventListener("click", async () => {
+      if (colDraft.some(c => c.custom && !String(c.name || "").trim())) { $("colErr").textContent = "Every column needs a name"; return; }
+      try {
+        const r = await api("PUT", "/api/camden/log/columns", { columns: colDraft });
+        data.columns = r.columns;
+        hideModal("columnsModal");
+        renderAll();
+        toast("Columns saved for everyone");
+      } catch (e) { $("colErr").textContent = e.message; }
+    });
+  }
+
+  // ---------- links from the Camden Pipeline cards ----------
+  // ?open=<id> opens an entry; ?case=<instrument>&address=… adds that case (or opens
+  // it if it's already here) once we know who you are.
+  let pendingCase = null;
+  async function handleUrl() {
+    const q = new URLSearchParams(location.search);
+    const openParam = q.get("open");
+    if (q.get("case")) pendingCase = { instrumentNumber: q.get("case"), address: q.get("address") || "" };
+    if (openParam || pendingCase) history.replaceState(null, "", location.pathname);
+    if (openParam) { const p = prop(openParam); if (p) { stage = p.stage; rememberStage(); renderAll(); openDrawer(p.id); } }
+    await addPendingCase();
+  }
+  async function addPendingCase() {
+    if (!pendingCase || !me) return;
+    const body = pendingCase; pendingCase = null;
+    try {
+      const r = await api("POST", "/api/camden/log/from-case", body);
+      replaceProperty(r.property);
+      stage = r.property.stage; rememberStage();
+      renderAll(); openDrawer(r.property.id);
+      toast(r.existing ? "Already in " + stageName(r.property.stage) + " — opened it" : "Logged " + r.property.address);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  // ---------- drag and drop ----------
+  // Rows: grab ⋮⋮ and drop between rows (manual order) or onto a tab (move table /
+  // assign a visit). Columns: reviewers drag a header left or right.
+  let drag = null;          // { kind: "row" | "col", id }
+  let fromHandle = false;
+  function clearDropMarks() {
+    document.querySelectorAll(".drop-before,.drop-after,.col-drop-left,.col-drop-right,.drop-target,.dragging")
+      .forEach(el => el.classList.remove("drop-before", "drop-after", "col-drop-left", "col-drop-right", "drop-target", "dragging"));
+  }
+  function isManual() { return !sort; }
+
+  async function saveRowOrder(dragId, targetId, after) {
+    // Reorder the whole table (not just the rows a search is showing), then save.
+    const list = data.properties.filter(p => inView(p, stage)).sort(manualCompare);
+    const from = list.findIndex(p => p.id === dragId);
+    if (from === -1) return;
+    const [moved] = list.splice(from, 1);
+    let to = list.findIndex(p => p.id === targetId);
+    if (to === -1) return;
+    if (after) to += 1;
+    list.splice(to, 0, moved);
+    list.forEach((p, i) => { p.rank = i; });
+    renderTable();
+    try { await api("POST", "/api/camden/log/order", { ids: list.map(p => p.id) }); }
+    catch (e) { toast(e.message, true); load().catch(() => {}); }
+  }
+  function dropOnTab(dragId, view) {
+    const p = prop(dragId);
+    if (!p) return;
+    if (view.startsWith("visit:")) {
+      const u = view.slice(6);
+      if ((p.assignedTo || []).includes(u)) { toast("Already on " + u + "’s visit list"); return; }
+      patch(p.id, { assignedTo: (p.assignedTo || []).concat(u) }).then(np => { if (np) toast("Added to " + u + "’s visit list"); });
+    } else if (view !== p.stage) {
+      setStage(p, view);
+    }
+  }
+  async function saveColumnMove(dragKey, targetKey, after) {
+    const cols = data.columns.slice();
+    const from = cols.findIndex(c => c.id === dragKey);
+    if (from === -1) return;
+    const [moved] = cols.splice(from, 1);
+    let to = cols.findIndex(c => c.id === targetKey);
+    if (to === -1) return;
+    if (after) to += 1;
+    if (to === 0) to = 1; // Address stays first
+    cols.splice(to, 0, moved);
+    const old = data.columns;
+    data.columns = cols;
+    renderTable();
+    try { const r = await api("PUT", "/api/camden/log/columns", { columns: cols }); data.columns = r.columns; }
+    catch (e) { data.columns = old; renderTable(); toast(e.message, true); }
+  }
+
+  // Drag a header's right edge to resize; double-click it to fit the longest text.
+  let resizeEndedAt = 0;
+  function columnCells(wrap, th) {
+    const idx = th.cellIndex + 1;
+    return wrap.querySelectorAll("table.board tr > :nth-child(" + idx + ")");
+  }
+  function setColumnWidth(wrap, th, key, w) {
+    columnCells(wrap, th).forEach(cell => {
+      cell.style.width = cell.style.minWidth = cell.style.maxWidth = w + "px";
+      cell.classList.add("sized");
+    });
+    colWidths[key] = w;
+  }
+  function wireResize() {
+    const wrap = $("tableWrap");
+    wrap.addEventListener("mousedown", e => {
+      const h = e.target.closest("[data-resize]");
+      if (!h) return;
+      e.preventDefault(); e.stopPropagation();
+      closePop();
+      const th = h.closest("th");
+      const key = h.dataset.resize;
+      const startX = e.clientX, startW = th.getBoundingClientRect().width;
+      h.classList.add("active");
+      document.body.classList.add("resizing");
+      const move = ev => setColumnWidth(wrap, th, key, Math.max(48, Math.round(startW + ev.clientX - startX)));
+      const up = () => {
+        document.removeEventListener("mousemove", move);
+        document.removeEventListener("mouseup", up);
+        h.classList.remove("active");
+        document.body.classList.remove("resizing");
+        resizeEndedAt = Date.now();
+        saveWidths();
+      };
+      document.addEventListener("mousemove", move);
+      document.addEventListener("mouseup", up);
+    });
+    wrap.addEventListener("dblclick", e => {
+      const h = e.target.closest("[data-resize]");
+      if (!h) return;
+      e.preventDefault(); e.stopPropagation();
+      const th = h.closest("th");
+      let need = 0;
+      columnCells(wrap, th).forEach(cell => { need = Math.max(need, cell.scrollWidth); });
+      setColumnWidth(wrap, th, h.dataset.resize, Math.min(900, Math.max(48, need + 6)));
+      resizeEndedAt = Date.now();
+      saveWidths();
+    });
+  }
+
+  function wireDrag() {
+    const wrap = $("tableWrap");
+    wrap.addEventListener("mousedown", e => { fromHandle = !!e.target.closest(".drag-handle"); });
+    wrap.addEventListener("dragstart", e => {
+      if (document.body.classList.contains("resizing")) { e.preventDefault(); return; }
+      const th = e.target.closest && e.target.closest("th[data-col]");
+      if (th) {
+        drag = { kind: "col", id: th.dataset.col };
+        th.classList.add("dragging");
+      } else {
+        const tr = e.target.closest && e.target.closest("tr[data-id]");
+        if (!tr || !fromHandle) { e.preventDefault(); return; }
+        drag = { kind: "row", id: tr.dataset.id };
+        tr.classList.add("dragging");
+      }
+      closePop();
+      e.dataTransfer.effectAllowed = "move";
+      try { e.dataTransfer.setData("text/plain", drag.id); } catch (err) {}
+    });
+    wrap.addEventListener("dragover", e => {
+      if (!drag) return;
+      if (drag.kind === "row") {
+        const tr = e.target.closest("tbody tr[data-id]");
+        if (!tr || !isManual() || tr.dataset.id === drag.id) return;
+        e.preventDefault();
+        const r = tr.getBoundingClientRect();
+        const after = e.clientY > r.top + r.height / 2;
+        wrap.querySelectorAll(".drop-before,.drop-after").forEach(el => el.classList.remove("drop-before", "drop-after"));
+        tr.classList.add(after ? "drop-after" : "drop-before");
+      } else {
+        const th = e.target.closest("th[data-sort]");
+        if (!th || th.dataset.sort === drag.id || !data.columns.some(c => c.id === th.dataset.sort)) return;
+        e.preventDefault();
+        const r = th.getBoundingClientRect();
+        const right = e.clientX > r.left + r.width / 2 || th.dataset.sort === "address";
+        wrap.querySelectorAll(".col-drop-left,.col-drop-right").forEach(el => el.classList.remove("col-drop-left", "col-drop-right"));
+        th.classList.add(right ? "col-drop-right" : "col-drop-left");
+      }
+    });
+    wrap.addEventListener("drop", e => {
+      if (!drag) return;
+      e.preventDefault();
+      const d = drag;
+      if (d.kind === "row") {
+        const tr = wrap.querySelector(".drop-before,.drop-after");
+        if (tr) saveRowOrder(d.id, tr.dataset.id, tr.classList.contains("drop-after"));
+      } else {
+        const th = wrap.querySelector(".col-drop-left,.col-drop-right");
+        if (th) saveColumnMove(d.id, th.dataset.sort, th.classList.contains("col-drop-right"));
+      }
+      clearDropMarks(); drag = null;
+    });
+    document.addEventListener("dragend", () => { clearDropMarks(); drag = null; fromHandle = false; });
+
+    // Rows dropped on a tab: move to that table, or add to that person's visits.
+    const tabs = $("tabs");
+    tabs.addEventListener("dragover", e => {
+      if (!drag || drag.kind !== "row") return;
+      const t = e.target.closest("[data-stage]");
+      if (!t) return;
+      e.preventDefault();
+      tabs.querySelectorAll(".drop-target").forEach(el => el.classList.remove("drop-target"));
+      t.classList.add("drop-target");
+    });
+    tabs.addEventListener("dragleave", e => { const t = e.target.closest("[data-stage]"); if (t && !t.contains(e.relatedTarget)) t.classList.remove("drop-target"); });
+    tabs.addEventListener("drop", e => {
+      if (!drag || drag.kind !== "row") return;
+      const t = e.target.closest("[data-stage]");
+      if (!t) return;
+      e.preventDefault();
+      const id = drag.id;
+      clearDropMarks(); drag = null;
+      dropOnTab(id, t.dataset.stage);
+    });
+  }
+
+  // ---------- modals / toast ----------
+  function showModal(id) { $(id).classList.add("show"); }
+  function hideModal(id) { $(id).classList.remove("show"); }
+  let toastTimer = null;
+  function toast(msg, isError, action) {
+    const t = $("toast");
+    t.className = "toast show" + (isError ? " error" : "");
+    t.innerHTML = esc(msg) + (action ? ' <button id="toastAct">' + esc(action.label) + "</button>" : "");
+    if (action) $("toastAct").onclick = () => { t.className = "toast"; action.run(); };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.className = "toast"; }, action ? 6000 : 3200);
+  }
+
+  let pickedUser = null;
+  function openWho() {
+    if (!data) return;
+    pickedUser = me ? me.user : null;
+    renderWhoPick();
+    $("whoErr").textContent = "";
+    $("pinInput").value = "";
+    showModal("whoModal");
+  }
+  function renderWhoPick() {
+    $("whoPick").innerHTML = data.users.map(u => {
+      const rev = data.reviewers.includes(u);
+      return '<button class="' + (u === pickedUser ? "on" : "") + '" data-who="' + u + '">' + avatar(u) + "<span>" + esc(u) + "<small>" + (data.pinUsers.includes(u) ? "PIN" : "Team") + "</small></span></button>";
+    }).join("");
+    const needsPin = pickedUser && data.pinUsers.includes(pickedUser);
+    $("pinField").style.display = needsPin ? "" : "none";
+    if (needsPin) setTimeout(() => $("pinInput").focus(), 30);
+  }
+  async function confirmWho() {
+    if (!pickedUser) { $("whoErr").textContent = "Pick your initials"; return; }
+    const pin = $("pinInput").value;
+    try {
+      const r = await fetch("/api/camden/log/identify", { method: "POST", headers: { "Content-Type": "application/json", "X-Auth-Token": siteAuth.get() }, body: JSON.stringify({ user: pickedUser, pin }) });
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok) { $("whoErr").textContent = out.error || "Could not check that"; return; }
+      me = { user: out.user, pin: pin || "", reviewer: out.reviewer };
+      saveMe();
+      hideModal("whoModal");
+      renderAll();
+      addPendingCase();
+      toast("You're " + me.user);
+    } catch (e) { $("whoErr").textContent = "Could not reach the server"; }
+  }
+
+  function openAdd() {
+    if (!needMe()) return;
+    $("addStage").innerHTML = data.stages.filter(s => s.id !== "pass").map(s => '<option value="' + s.id + '"' + (s.id === (stage === "pass" || stage.startsWith("visit:") ? "log" : stage) ? " selected" : "") + ">" + esc(s.name) + "</option>").join("");
+    ["addAddress", "addTime", "addDebt", "addZest", "addOffer", "addLien", "addLink", "addComment"].forEach(id => { $(id).value = ""; });
+    $("addErr").textContent = "";
+    showModal("addModal");
+    setTimeout(() => $("addAddress").focus(), 30);
+  }
+  async function confirmAdd() {
+    const body = {
+      address: $("addAddress").value, stage: $("addStage").value, timeSensitivity: $("addTime").value,
+      debt: $("addDebt").value, zestimate: $("addZest").value, offerNet: $("addOffer").value,
+      lienType: $("addLien").value, oneDriveLink: $("addLink").value, comment: $("addComment").value
+    };
+    if (!body.address.trim()) { $("addErr").textContent = "Address is required"; return; }
+    try {
+      const { property } = await api("POST", "/api/camden/log/properties", body);
+      replaceProperty(property);
+      hideModal("addModal");
+      stage = property.stage; rememberStage();
+      renderAll();
+      openDrawer(property.id);
+      toast("Logged " + property.address);
+    } catch (e) {
+      if (e.status === 409 && e.body && e.body.id) {
+        $("addErr").innerHTML = esc(e.message) + ' — <button class="linkish" id="openDup">open it</button>';
+        $("openDup").onclick = () => { const dp = prop(e.body.id); hideModal("addModal"); if (dp) { stage = dp.stage; rememberStage(); renderAll(); openDrawer(dp.id); } };
+      } else $("addErr").textContent = e.message;
+    }
+  }
+
+  async function runImport() {
+    const file = $("importFile").files[0];
+    $("importErr").textContent = ""; $("importResult").textContent = "";
+    if (!file) { $("importErr").textContent = "Choose the .xlsx file first"; return; }
+    $("importGo").disabled = true; $("importGo").textContent = "Importing…";
+    try {
+      const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(file); });
+      const out = await api("POST", "/api/camden/log/import", { fileBase64: b64 });
+      const parts = Object.entries(out.byStage || {}).map(([k, n]) => n + " to " + stageName(k));
+      $("importResult").innerHTML = "<b>Added " + out.added + " properties</b>" + (parts.length ? " (" + esc(parts.join(", ")) + ")" : "") + "." +
+        (out.skipped && out.skipped.length ? "<details style='margin-top:6px'><summary>Skipped " + out.skipped.length + "</summary><ul>" +
+          out.skipped.map(s => "<li>" + esc(s.sheet) + " row " + s.row + ": " + esc(s.address) + " — " + esc(s.why) + "</li>").join("") + "</ul></details>" : "");
+      await load();
+    } catch (e) { $("importErr").textContent = e.message; }
+    $("importGo").disabled = false; $("importGo").textContent = "Import";
+  }
+
+  function rememberStage() { try { sessionStorage.setItem("camdenLogStage", stage); } catch (e) {} }
+
+  // ---------- events ----------
+  function wire() {
+    $("tabs").addEventListener("click", e => {
+      const b = e.target.closest("[data-stage]"); if (!b) return;
+      stage = b.dataset.stage; sort = null; rememberStage(); renderTabs(); renderTable();
+    });
+    $("search").addEventListener("input", () => { renderTabs(); renderTable(); });
+    $("quickFilter").addEventListener("change", () => { renderTabs(); renderTable(); });
+
+    $("tableWrap").addEventListener("click", e => {
+      const th = e.target.closest("th[data-sort]");
+      if (th && (e.target.closest("[data-resize]") || Date.now() - resizeEndedAt < 300)) return;
+      if (th) {
+        const key = th.dataset.sort;
+        const cur = sort && sort.key === key ? sort : null;
+        sort = { key, dir: cur ? -cur.dir : (["address", "time", "lien", "sheriff"].includes(key) ? 1 : -1) };
+        renderTable(); return;
+      }
+      const so = e.target.closest("[data-signoff]");
+      if (so) { e.stopPropagation(); signoff(so.dataset.signoff); return; }
+      const vb = e.target.closest("[data-visited]");
+      if (vb) { patch(vb.dataset.visited, { markVisited: vb.dataset.who }).then(np => { if (np) toast(vb.dataset.who + " visit stamped — off the list"); }); return; }
+      if (e.target.closest("select") || e.target.closest("[data-nolink]")) return;
+      const td = e.target.closest("td[data-edit]");
+      if (td) { if (pop && pop.td === td) return; openPop(td); return; }
+      const tr = e.target.closest("tr[data-id]");
+      if (tr) openDrawer(tr.dataset.id);
+    });
+    $("tableWrap").addEventListener("change", e => {
+      const sel = e.target.closest("[data-pursue]"); if (!sel) return;
+      const p = prop(sel.dataset.pursue);
+      const before = p.pursue || "";
+      setPursue(p, sel.value, () => { sel.value = before; });
+    });
+
+    $("backdrop").addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", e => {
+      if (e.key !== "Escape") return;
+      if (pop) { closePop(); return; }
+      const open = document.querySelector(".modal-bg.show");
+      if (open) { if (open.id === "passModal") $("passCancel").click(); else hideModal(open.id); return; }
+      if (openId) closeDrawer();
+    });
+
+    const drawer = $("drawer");
+    drawer.addEventListener("click", e => {
+      const t = e.target;
+      if (t.closest("#drawerClose")) return closeDrawer();
+      if (t.closest("#toggleComments")) { commentsExpanded = !commentsExpanded; renderDrawer(); return; }
+      const p = prop(openId); if (!p) return;
+      const vb = t.closest("[data-vby]");
+      if (vb) { visitBy = vb.dataset.vby; drawer.querySelectorAll("[data-vby]").forEach(b => b.classList.toggle("on", b === vb)); return; }
+      if (t.closest("[data-addvisit]")) {
+        const by = visitBy || (me && me.user);
+        return patch(p.id, { addVisit: { by, date: $("dvDate").value, note: $("dvNote").value } }).then(np => { if (np) toast("Visit logged for " + by); });
+      }
+      const dvs = t.closest("[data-delvisit]");
+      if (dvs) { if (confirm("Remove this visit?")) patch(p.id, { removeVisit: dvs.dataset.delvisit }); return; }
+      const as = t.closest("[data-assign]");
+      if (as) { const cur = p.assignedTo || []; const u = as.dataset.assign; return patch(p.id, { assignedTo: cur.includes(u) ? cur.filter(x => x !== u) : cur.concat(u) }); }
+      const cp = t.closest("[data-cperson]");
+      if (cp) { const cur = (p.custom || {})[cp.dataset.cperson] || []; const u = cp.dataset.u; return patch(p.id, { custom: { [cp.dataset.cperson]: cur.includes(u) ? cur.filter(x => x !== u) : cur.concat(u) } }); }
+      const seg = t.closest("[data-seg]");
+      if (seg) return setPursue(p, p.pursue === seg.dataset.seg ? "" : seg.dataset.seg);
+      if (t.closest("[data-signoff]")) return signoff(p.id);
+      if (t.closest("[data-unsign]")) return signoff(p.id, true);
+      if (t.closest("[data-unlink]")) return patch(p.id, { caseLink: "none" });
+      if (t.closest("[data-autocase]")) return patch(p.id, { caseLink: null });
+      if (t.closest("[data-relink]")) {
+        const v = prompt("Camden pipeline instrument number for this property:", p.court ? p.court.instrumentNumber : "");
+        if (v && v.trim()) patch(p.id, { caseLink: v.trim() });
+        return;
+      }
+      if (t.closest("[data-setcase]")) { const v = $("caseInput").value.trim(); if (v) patch(p.id, { caseLink: v }); return; }
+      if (t.closest("#postComment")) {
+        const ta = $("newComment");
+        postComment(ta.value).then(ok => { if (ok) { const n = $("newComment"); if (n) n.value = ""; } });
+        return;
+      }
+      const rp = t.closest("[data-reply]");
+      if (rp) { if (!needMe()) return; const box = $("rb_" + rp.dataset.reply); box.hidden = false; box.querySelector("textarea").focus(); return; }
+      const rc = t.closest("[data-replycancel]");
+      if (rc) { $("rb_" + rc.dataset.replycancel).hidden = true; return; }
+      const rs = t.closest("[data-replysend]");
+      if (rs) { const ta = $("rb_" + rs.dataset.replysend).querySelector("textarea"); postComment(ta.value, rs.dataset.replysend); return; }
+      const dc = t.closest("[data-delc]");
+      if (dc) {
+        if (!confirm("Delete this comment" + ((p.comments || []).some(x => x.parentId === dc.dataset.delc) ? " and its replies" : "") + "?")) return;
+        api("DELETE", "/api/camden/log/properties/" + p.id + "/comments/" + dc.dataset.delc)
+          .then(r => { replaceProperty(r.property); renderAll(); renderDrawer(); }).catch(err => toast(err.message, true));
+        return;
+      }
+      if (t.closest("[data-delete]")) {
+        if (!confirm("Delete " + p.address + " and all its comments? This can't be undone.")) return;
+        api("DELETE", "/api/camden/log/properties/" + p.id).then(() => {
+          data.properties = data.properties.filter(x => x.id !== p.id); closeDrawer(); renderAll(); toast("Deleted");
+        }).catch(err => toast(err.message, true));
+      }
+    });
+    drawer.addEventListener("change", e => {
+      const sel = e.target.closest("[data-stage-select]");
+      if (sel) { const p = prop(openId); const before = p.stage; setStage(p, sel.value, () => { sel.value = before; }); return; }
+      const cin = e.target.closest("[data-custom]");
+      if (cin && (cin.tagName === "SELECT" || cin.type === "checkbox" || cin.type === "date")) {
+        patch(openId, { custom: { [cin.dataset.custom]: cin.type === "checkbox" ? cin.checked : cin.value } });
+      }
+    });
+    drawer.addEventListener("focusout", e => {
+      const input = e.target.closest("[data-field]");
+      if (input) saveField(input);
+      const cin = e.target.closest("input[data-custom]");
+      if (cin && cin.type !== "checkbox" && cin.type !== "date") {
+        const p = prop(openId); if (!p) return;
+        const cur = (p.custom || {})[cin.dataset.custom];
+        const shown = cur == null ? "" : (cin.dataset.kind === "money" ? money(cur) : String(cur));
+        if (cin.value.trim() !== shown.trim()) patch(p.id, { custom: { [cin.dataset.custom]: (cin.dataset.kind === "money" || cin.dataset.kind === "number" ? cin.value.replace(/^\((.*)\)$/, "-$1") : cin.value) } });
+      }
+    });
+    drawer.addEventListener("focusin", e => {
+      const input = e.target.closest('[data-kind="money"]');
+      if (input) { const p = prop(openId); const v = p && (input.dataset.custom ? (p.custom || {})[input.dataset.custom] : p[input.dataset.field]); input.value = v == null ? "" : String(v); input.select(); }
+    });
+    drawer.addEventListener("keydown", e => {
+      if (e.key === "Enter" && e.target.matches("input[data-field], input[data-custom]")) { e.preventDefault(); e.target.blur(); }
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.id === "newComment") $("postComment").click();
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.dataset.replyto) drawer.querySelector('[data-replysend="' + e.target.dataset.replyto + '"]').click();
+    });
+
+    document.addEventListener("click", e => {
+      if (e.target.closest("#whoOpen")) openWho();
+      const close = e.target.closest("[data-close]");
+      if (close) hideModal(close.dataset.close);
+      if (e.target.closest("#asEdit")) { editingAssumptions = true; renderAssumptions(); }
+      if (e.target.closest("#asCancel")) { editingAssumptions = false; renderAssumptions(); }
+      if (e.target.closest("#asSave")) {
+        api("PUT", "/api/camden/log/settings", { sellingPct: $("asPct").value, renoDefault: $("asReno").value })
+          .then(r => { data.settings = r.settings; editingAssumptions = false; renderAll(); toast("Assumptions saved"); })
+          .catch(err => toast(err.message, true));
+      }
+    });
+    $("whoPick").addEventListener("click", e => { const b = e.target.closest("[data-who]"); if (b) { pickedUser = b.dataset.who; renderWhoPick(); } });
+    $("whoGo").addEventListener("click", confirmWho);
+    $("pinInput").addEventListener("keydown", e => { if (e.key === "Enter") confirmWho(); });
+    $("whoCancel").addEventListener("click", () => hideModal("whoModal"));
+
+    $("addBtn").addEventListener("click", openAdd);
+    $("addGo").addEventListener("click", confirmAdd);
+    $("addAddress").addEventListener("keydown", e => { if (e.key === "Enter") confirmAdd(); });
+
+    $("passGo").addEventListener("click", () => {
+      const pp = pendingPass; pendingPass = null; hideModal("passModal");
+      if (!pp) return;
+      patch(pp.id, { pursue: "No", passReason: $("passReason").value }).then(np => { if (np) toast("Moved to Pass"); });
+    });
+    $("passCancel").addEventListener("click", () => {
+      const pp = pendingPass; pendingPass = null; hideModal("passModal");
+      if (pp && pp.onCancel) pp.onCancel();
+    });
+
+    $("importBtn").addEventListener("click", () => { $("importFile").value = ""; $("importResult").textContent = ""; $("importErr").textContent = ""; showModal("importModal"); });
+    $("importGo").addEventListener("click", runImport);
+    $("columnsBtn").addEventListener("click", openColumns);
+    wireDrag();
+    wireResize();
+    document.addEventListener("click", e => { if (e.target.closest("#manualOrder")) { sort = null; renderTable(); } });
+    wireColumns();
+    // Close the cell editor on a click elsewhere or when the table scrolls.
+    document.addEventListener("mousedown", e => { if (pop && !pop.el.contains(e.target) && !pop.td.contains(e.target)) closePop(); });
+    $("tableWrap").addEventListener("scroll", () => { if (pop && document.activeElement !== pop.el.querySelector("input")) closePop(); });
+    window.addEventListener("resize", closePop);
+
+    // Pick up teammates' changes: refresh every 30s while the page is visible,
+    // unless someone is mid-edit here.
+    setInterval(() => {
+      if (document.hidden || document.querySelector(".modal-bg.show") || pop) return;
+      const a = document.activeElement;
+      if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA") && a.id !== "search") return;
+      load().catch(() => {});
+    }, POLL_MS);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) load().catch(() => {}); });
+  }
+
+  window.startCamdenLog = async function () {
+    wire();
+    try {
+      await load();
+      await handleUrl();
+      if (!me) openWho();
+    } catch (e) {
+      $("tableWrap").innerHTML = '<div class="empty">Could not load the log: ' + esc(e.message) + "</div>";
+    }
+  };
+})();
+</script>
+<script>
+/* Site login: the same shared password login as the other tabs (see nav-access.js). */
+(function () {
+  var overlay = document.getElementById("loginOverlay");
+  var main = document.getElementById("mainContent");
+  var err = document.getElementById("loginError");
+  var started = false;
+
+  function showLogin(message) {
+    main.style.display = "none";
+    overlay.style.display = "flex";
+    if (message) { err.textContent = message; err.style.display = "block"; }
+  }
+  // Resolves to "ok", "denied" (not a site password), "notab" (no Camden access) or "offline".
+  function check(token) {
+    return fetch("/api/auth", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: token })
+    }).then(function (r) {
+      if (r.status === 401) return "denied";
+      if (!r.ok) return "offline";
+      return r.json().then(function (d) {
+        return Array.isArray(d.tabs) && d.tabs.indexOf("camden") !== -1 ? "ok" : "notab";
+      });
+    }).catch(function () { return "offline"; });
+  }
+  function open(token) {
+    overlay.style.display = "none";
+    main.style.display = "";
+    syncNavTabs(token);
+    if (!started) { started = true; startCamdenLog(); }
+  }
+
+  window.siteLogin = function () {
+    var password = document.getElementById("passwordInput").value;
+    err.style.display = "none";
+    check(password).then(function (result) {
+      if (result === "ok") { siteAuth.set(password); open(password); }
+      else showLogin(result === "notab" ? "This password cannot open the Camden tabs"
+        : result === "offline" ? "Could not reach the server, try again" : "Invalid password");
+    });
+  };
+
+  var saved = siteAuth.get();
+  if (!saved) return;
+  overlay.style.display = "none";
+  check(saved).then(function (result) {
+    if (result === "ok") open(saved);
+    else if (result === "denied") { siteAuth.clear(); showLogin(); }
+    else showLogin(result === "notab" ? "This password cannot open the Camden tabs" : "Could not reach the server, try again");
+  });
+})();
+</script>
+</body>
+</html>
