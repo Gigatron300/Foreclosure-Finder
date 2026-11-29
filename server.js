@@ -24,7 +24,7 @@ const { containsWholeWords, shouldSkipCourtSearchName } = require('./scrapers/se
 const {
   CamdenLogStore, STAGES: CAMDEN_LOG_STAGES, STAGE_NAMES: CAMDEN_LOG_STAGE_NAMES,
   blankProperty, applyPatch, addHistory: addCamdenLogHistory, cleanPct, cleanNumber, normalizeColumns,
-  streetKey: camdenStreetKey, buildCaseMatcher, courtSummary, newId: camdenLogId,
+  streetKey: camdenStreetKey, buildCaseMatcher, courtSummary, newId: camdenLogId, nextBottomRank,
   buildSheriffMatcher, syncSheriffListing, SIGNOFF_STAGES, signOffGate
 } = require('./scrapers/camden-log');
 const { importWorkbook: importCamdenWorkbook } = require('./scrapers/camden-log-import');
@@ -2166,8 +2166,7 @@ app.post('/api/camden/log/properties', requireTracker, async (req, res) => {
       const key = camdenStreetKey(p.address);
       const dup = Object.values(data.properties).find(x => camdenStreetKey(x.address) === key);
       if (dup && !body.allowDuplicate) return dup;
-      const ranks = Object.values(data.properties).map(x => x.rank).filter(r => typeof r === 'number');
-      if (ranks.length) p.rank = Math.min(...ranks) - 1;
+      p.rank = nextBottomRank(data.properties); // new properties go to the bottom
       data.properties[p.id] = p;
       return null;
     });
@@ -2381,8 +2380,7 @@ app.post('/api/camden/log/from-case', requireTracker, async (req, res) => {
         loggedAt: now
       });
       addCamdenLogHistory(p, req.tracker.user, 'Logged from the Camden Pipeline card');
-      const ranks = Object.values(data.properties).map(x => x.rank).filter(r => typeof r === 'number');
-      if (ranks.length) p.rank = Math.min(...ranks) - 1;
+      p.rank = nextBottomRank(data.properties); // new properties go to the bottom
       data.properties[p.id] = p;
       return { property: p, existing: false };
     });

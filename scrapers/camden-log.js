@@ -505,6 +505,26 @@ function signOffGate(p, target, by, ctx = {}) {
   return { error: `${STAGE_NAMES[target] || target} needs a sign-off from ${signers.join(' or ') || 'a reviewer'} first` };
 }
 
+// --- Manual (dragged) row order ---------------------------------------------
+// Same order the page shows: dragged rows by rank, then never-dragged rows,
+// newest logged first.
+function manualCompare(a, b) {
+  const ra = typeof a.rank === 'number', rb = typeof b.rank === 'number';
+  if (ra && rb && a.rank !== b.rank) return a.rank - b.rank;
+  if (ra !== rb) return ra ? -1 : 1;
+  const t = x => Date.parse(x.loggedAt || x.createdAt || '') || 0;
+  return t(b) - t(a);
+}
+// Rank for a property being added at the bottom. Rows without a saved position
+// first get one matching the order everyone sees now, so nothing visibly moves.
+function nextBottomRank(properties) {
+  const all = Object.values(properties || {});
+  if (all.some(p => typeof p.rank !== 'number')) {
+    all.slice().sort(manualCompare).forEach((p, i) => { p.rank = i; });
+  }
+  return all.reduce((m, p) => Math.max(m, p.rank), -1) + 1;
+}
+
 // --- Court case linking -----------------------------------------------------
 
 // Picks the Camden pipeline case for a property address: same street, preferring
@@ -643,7 +663,7 @@ function syncSheriffListing(p, found) {
 
 module.exports = {
   buildSheriffMatcher, syncSheriffListing, docketKey, cleanListingStreet, migrateVisits,
-  SIGNOFF_STAGES, signOffGate, migrateGoBack, goBackFromText,
+  SIGNOFF_STAGES, signOffGate, migrateGoBack, goBackFromText, nextBottomRank,
   STAGES, STAGE_NAMES, PURSUE_VALUES, DEFAULT_SETTINGS, CUSTOM_TYPES, MAX_CUSTOM_COLUMNS, normalizeColumns,
   CamdenLogStore, blankProperty, applyPatch, moveToStage, addHistory,
   cleanText, cleanNumber, cleanPct, streetKey, buildCaseMatcher, courtSummary, newId
