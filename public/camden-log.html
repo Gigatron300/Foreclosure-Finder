@@ -753,7 +753,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     goback: { label: "Follow-up", get: p => p.goBack ? (p.goBack.due || "9999-12-31") : null, html: p => flagCell(p), edit: { kind: "goback" } },
     latest: { label: "Latest note", cls: "note", get: p => { const c = recentComments(p)[0]; return c ? c.at : null; }, html: p => latestNoteCell(p), edit: { kind: "note" } },
     visits: { label: "Visited", get: p => { const v = latestVisit(p); return v ? v.date : null; }, html: p => visitsCell(p), edit: { kind: "visits" } },
-    assigned: { label: "Assigned to", get: p => (p.assignedTo || []).join(","), html: p => people(p.assignedTo), edit: { kind: "person", field: "assignedTo" } },
     sheriff: { label: "Sheriff sale", get: p => sortDate(p.sheriffSaleDate), html: p => sheriffCell(p), edit: { kind: "text", field: "sheriffSaleDate" } },
     upset: { label: "Upset", cls: "r num", get: p => p.upsetPrice, html: p => money(p.upsetPrice) || addHint(), edit: { kind: "money", field: "upsetPrice" } },
     debt: { label: "Debt", cls: "r num", get: p => calc(p).effDebt, html: p => (calc(p).effDebt != null ? '<span class="entry">' + money(calc(p).effDebt) + "</span>" : addHint()) + (p.worstCaseDebt != null ? ' <span title="Worst case debt in use" style="color:var(--warn)">WC</span>' : ""), edit: { kind: "money", field: "debt" } },
@@ -982,7 +981,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   const viewColor = view => isVisit(view) ? "var(--accent)" : stageColor(view);
   const viewName = view => isVisit(view) ? view.slice(6) + " to visit" : stageName(view);
   function inView(p, view) {
-    if (isVisit(view)) return p.stage !== "pass" && (p.assignedTo || []).includes(view.slice(6));
+    if (isVisit(view)) return p.stage !== "pass" && !!p.goBack && (p.goBack.by || []).includes(view.slice(6));
     return p.stage === view;
   }
 
@@ -990,7 +989,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (!q) return true;
     const custom = Object.values(p.custom || {}).map(v => Array.isArray(v) ? v.join(" ") : String(v));
     const hay = [p.address, p.timeSensitivity, p.lienType, p.passReason, p.visitDate, p.sheriffSaleDate, p.docket,
-      (p.assignedTo || []).join(" "), (p.visits || []).map(v => (v.by || "") + " " + (v.note || "")).join(" "), p.goBack ? FLAG_LABEL[p.goBack.kind === "first" ? "first" : "back"] + " " + (p.goBack.note || "") : "", p.court && p.court.docket, p.court && p.court.defendant]
+      (p.goBack ? (p.goBack.by || []).join(" ") : ""), (p.visits || []).map(v => (v.by || "") + " " + (v.note || "")).join(" "), p.goBack ? FLAG_LABEL[p.goBack.kind === "first" ? "first" : "back"] + " " + (p.goBack.note || "") : "", p.court && p.court.docket, p.court && p.court.defendant]
       .concat(custom, (p.comments || []).map(c => c.text)).join(" ").toLowerCase();
     return q.split(/\s+/).every(w => hay.includes(w));
   }
@@ -1050,7 +1049,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (!rows.length) {
       const any = data.properties.some(p => inView(p, stage));
       wrap.innerHTML = '<div class="empty">' + (any ? "Nothing matches the search or filter." :
-        isVisit(stage) ? "Nothing assigned to " + esc(stage.slice(6)) + ". Assign properties in the “Assigned to” column of any table." :
+        isVisit(stage) ? "Nothing flagged for " + esc(stage.slice(6)) + ". Flag a property GO BACK or TO VISIT for them in the Follow-up column." :
         "No properties in " + esc(stageName(stage)) + " yet." + (stage === "log" ? " Use “+ Add property” to log one." : "")) + "</div>";
       return;
     }
@@ -1227,9 +1226,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
           (p.oneDriveLink ? '<a href="' + esc(p.oneDriveLink) + '" target="_blank" rel="noopener" class="linkish">Open OneDrive folder ↗</a>' : "") +
         "</div>" +
         '<div class="meta-row"><span class="stamp">' + (p.loggedBy ? avatar(p.loggedBy) + "Logged by <b>" + esc(p.loggedBy) + "</b> " : "Logged ") + esc(fmtDate(p.loggedAt || p.createdAt)) + "</span>" + signoff + "</div>" +
-        '<div class="meta-row"><span>Assigned to</span><span class="people-inline">' + data.users.map(u =>
-          '<button class="' + ((p.assignedTo || []).includes(u) ? "on" : "") + '" data-assign="' + u + '">' + avatar(u) + esc(u) + "</button>").join("") + "</span>" +
-          "</div>" +
         '<div class="section"><h3>Visits (' + (p.visits || []).length + ")</h3>" +
           (p.goBack
             ? '<div class="flag-banner ' + (p.goBack.kind === "first" ? "first" : "back") + '">' + flagPill(p.goBack) +
@@ -1605,8 +1601,11 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (!p) return;
     if (view.startsWith("visit:")) {
       const u = view.slice(6);
-      if ((p.assignedTo || []).includes(u)) { toast("Already on " + u + "’s visit list"); return; }
-      patch(p.id, { assignedTo: (p.assignedTo || []).concat(u) }).then(np => { if (np) toast("Added to " + u + "’s visit list"); });
+      const g = p.goBack;
+      if (g && (g.by || []).includes(u)) { toast("Already on " + u + "’s visit list"); return; }
+      const next = g ? { kind: g.kind, by: (g.by || []).concat(u), due: g.due, note: g.note }
+                     : { kind: (p.visits || []).length ? "back" : "first", by: [u], due: null, note: "" };
+      patch(p.id, { goBack: next }).then(np => { if (np) toast(FLAG_LABEL[next.kind] + " flagged for " + next.by.join(", ")); });
     } else if (view !== p.stage) {
       setStage(p, view);
     }
@@ -1960,8 +1959,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       }
       const dvs = t.closest("[data-delvisit]");
       if (dvs) { if (confirm("Remove this visit?")) patch(p.id, { removeVisit: dvs.dataset.delvisit }); return; }
-      const as = t.closest("[data-assign]");
-      if (as) { const cur = p.assignedTo || []; const u = as.dataset.assign; return patch(p.id, { assignedTo: cur.includes(u) ? cur.filter(x => x !== u) : cur.concat(u) }); }
       const cp = t.closest("[data-cperson]");
       if (cp) { const cur = (p.custom || {})[cp.dataset.cperson] || []; const u = cp.dataset.u; return patch(p.id, { custom: { [cp.dataset.cperson]: cur.includes(u) ? cur.filter(x => x !== u) : cur.concat(u) } }); }
       const seg = t.closest("[data-seg]");

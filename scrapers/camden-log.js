@@ -31,7 +31,7 @@ const NUMBER_FIELDS = ['debt', 'zestimate', 'worstCaseDebt', 'renoOverride', 'of
 // reordered and hidden; team-made ("custom") columns can also be deleted.
 // Address always comes first. "Why we passed" is not here: it shows on Pass only.
 const BUILTIN_COLUMNS = [
-  ['address', false], ['goback', false], ['time', false], ['latest', false], ['assigned', false], ['visits', false], ['sheriff', false], ['upset', true],
+  ['address', false], ['goback', false], ['time', false], ['latest', false], ['visits', false], ['sheriff', false], ['upset', true],
   ['debt', false], ['zest', false], ['margin', false], ['offer', false], ['profit', false],
   ['acq', false], ['stage', false], ['lien', false], ['court', false],
   ['logged', false], ['signoff', false], ['comments', false]
@@ -181,7 +181,19 @@ function migrateGoBack(p) {
   if (!g) return;
   if (g.kind === 'first' && (p.visits || []).length) return; // someone has already been
   p.goBack = g;
-  p.assignedTo = Array.from(new Set((p.assignedTo || []).concat(g.by)));
+}
+// One-time: old "Assigned to" picks become (or join) the Follow-up flag, which now
+// drives the To-visit tabs. Leaves assignedTo empty, so it only ever runs once.
+function migrateAssignments(p) {
+  const list = Array.isArray(p.assignedTo) ? p.assignedTo.filter(Boolean) : [];
+  p.assignedTo = [];
+  if (!list.length || p.stage === 'pass') return;
+  if (p.goBack) {
+    p.goBack.by = Array.from(new Set((p.goBack.by || []).concat(list)));
+  } else {
+    p.goBack = { kind: (p.visits || []).length ? 'back' : 'first', by: list, due: null, note: '',
+      setBy: 'Camden Log', setAt: p.updatedAt || p.createdAt || new Date().toISOString() };
+  }
 }
 function clearGoBack(p, by, why) {
   if (!p.goBack) return false;
@@ -306,7 +318,7 @@ class CamdenLogStore {
     data.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
     data.properties = data.properties || {};
     data.columns = normalizeColumns(data.columns);
-    for (const p of Object.values(data.properties)) { migrateVisits(p); migrateGoBack(p); }
+    for (const p of Object.values(data.properties)) { migrateVisits(p); migrateGoBack(p); migrateAssignments(p); }
     return data;
   }
 
@@ -364,19 +376,8 @@ function applyPatch(p, patch, by, ctx = {}) {
   }
   const gate = signOffGate(p, target, by, ctx);
   if (gate.error) return gate.error;
-  p.assignedTo = Array.isArray(p.assignedTo) ? p.assignedTo : [];
   p.custom = p.custom && typeof p.custom === 'object' ? p.custom : {};
-
-  if ('assignedTo' in patch) {
-    const list = Array.from(new Set((Array.isArray(patch.assignedTo) ? patch.assignedTo : [])
-      .map(u => String(u).toUpperCase()).filter(u => users.includes(u))));
-    if (list.join() !== p.assignedTo.join()) {
-      p.assignedTo = list;
-      addHistory(p, by, list.length ? `Assigned to ${list.join(', ')}` : 'Unassigned');
-      changed.push('assignedTo');
-    }
-  }
-  // "✓ Visited" on a To-visit list: stamp the visit and take it off that person's list.
+  // "✓ Visited" on a To-visit list: stamp the visit; logging it clears the flag.
   p.visits = Array.isArray(p.visits) ? p.visits : [];
   if ('goBack' in patch) {
     if (!patch.goBack) {
@@ -390,9 +391,8 @@ function applyPatch(p, patch, by, ctx = {}) {
       const kind = FLAG_KINDS.includes(patch.goBack.kind) ? patch.goBack.kind : 'back';
       const label = kind === 'first' ? 'TO VISIT' : 'GO BACK';
       const was = p.goBack;
+      // The people on the flag are who see it on their To-visit tab.
       p.goBack = { kind, by: people, due, note, setBy: by, setAt: new Date().toISOString() };
-      // Whoever should go gets it on their To-visit list.
-      p.assignedTo = Array.from(new Set(p.assignedTo.concat(people)));
       const [y, mo, d] = String(due || '').split('-');
       addHistory(p, by, (was ? label + ' updated' : 'Flagged ' + label) + (people.length ? ' for ' + people.join(', ') : '') +
         (due ? ' by ' + Number(mo) + '/' + Number(d) + '/' + y : '') + (note ? ' — ' + note : ''));
@@ -403,8 +403,7 @@ function applyPatch(p, patch, by, ctx = {}) {
     const who = String(patch.markVisited || '').toUpperCase();
     if (!users.includes(who)) return 'Unknown person';
     p.visits.push({ id: newId(), by: who, date: todayISO(), note: '', loggedBy: by, at: new Date().toISOString() });
-    p.assignedTo = p.assignedTo.filter(u => u !== who);
-    addHistory(p, by, `Visit logged: ${who} on ${shortDate()} (off the visit list)`);
+    addHistory(p, by, `Visit logged: ${who} on ${shortDate()}`);
     clearGoBack(p, by, 'visit logged');
     changed.push('visits');
   }
