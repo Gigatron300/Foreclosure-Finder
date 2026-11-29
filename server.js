@@ -2114,6 +2114,26 @@ async function syncCamdenLogLienTypes() {
   });
 }
 
+// Keeps the Camden Pipeline card's PASS tag in step with the log: passing a
+// property tags its linked card PASS; moving it out of Pass removes the tag.
+async function syncCamdenCardPassTag(property, wasPass) {
+  const isPass = property.stage === 'pass';
+  if (isPass === wasPass) return;
+  const c = (await camdenCourtMatcher())(property);
+  if (!c || !c.instrumentNumber) return;
+  const inst = String(c.instrumentNumber);
+  const annotations = await readAnnotations();
+  const ann = annotations[inst] || (annotations[inst] = {});
+  let tags = Array.isArray(ann.userTags) ? [...ann.userTags] : (ann.userTag ? [ann.userTag] : []);
+  delete ann.userTag;
+  const had = tags.includes('PASS');
+  if (isPass && !had) tags.push('PASS');
+  else if (!isPass && had) tags = tags.filter(t => t !== 'PASS');
+  else return;
+  ann.userTags = tags;
+  await writeAnnotations(annotations);
+}
+
 app.post('/api/camden/log/identify', (req, res) => {
   const who = trackerIdentity(req.body?.user, req.body?.pin);
   if (who.error) return res.status(who.status).json({ error: who.error });
@@ -2173,6 +2193,7 @@ app.post('/api/camden/log/properties', requireTracker, async (req, res) => {
     if (duplicate) {
       return res.status(409).json({ error: `${duplicate.address} is already in ${CAMDEN_LOG_STAGE_NAMES[duplicate.stage]}`, id: duplicate.id });
     }
+    try { await syncCamdenCardPassTag(p, false); } catch (e) { console.warn('Camden card PASS tag sync failed:', e.message); }
     res.json({ property: withCourt(p, await camdenCourtMatcher()) });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -2184,11 +2205,13 @@ app.patch('/api/camden/log/properties/:id', requireTracker, async (req, res) => 
     const result = await camdenLogStore.update(data => {
       const p = data.properties[req.params.id];
       if (!p) return { status: 404, error: 'That property is no longer in the log' };
+      const wasPass = p.stage === 'pass';
       const err = applyPatch(p, req.body || {}, req.tracker.user, { users: TRACKER_USERS, columns: data.columns, signers: TRACKER_SIGNERS });
       if (err) return { status: 400, error: err };
-      return { property: p };
+      return { property: p, wasPass };
     });
     if (result.error) return res.status(result.status).json({ error: result.error });
+    try { await syncCamdenCardPassTag(result.property, result.wasPass); } catch (e) { console.warn('Camden card PASS tag sync failed:', e.message); }
     res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -2201,6 +2224,7 @@ app.post('/api/camden/log/properties/:id/signoff', requireTracker, requireSigner
     const result = await camdenLogStore.update(data => {
       const p = data.properties[req.params.id];
       if (!p) return { status: 404, error: 'That property is no longer in the log' };
+      p._wasPass = p.stage === 'pass';
       if (undo) {
         addCamdenLogHistory(p, req.tracker.user, `Removed ${p.signedOffBy || ''} sign-off`.replace('  ', ' '));
         p.signedOffBy = null; p.signedOffAt = null;
@@ -2215,9 +2239,12 @@ app.post('/api/camden/log/properties/:id/signoff', requireTracker, requireSigner
         addCamdenLogHistory(p, req.tracker.user, 'Signed off');
       }
       p.updatedAt = new Date().toISOString();
-      return { property: p };
+      const wasPass = p._wasPass;
+      delete p._wasPass;
+      return { property: p, wasPass };
     });
     if (result.error) return res.status(result.status).json({ error: result.error });
+    try { await syncCamdenCardPassTag(result.property, result.wasPass); } catch (e) { console.warn('Camden card PASS tag sync failed:', e.message); }
     res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
   } catch (e) {
     res.status(500).json({ error: e.message });

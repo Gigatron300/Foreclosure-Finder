@@ -2204,7 +2204,7 @@
         function onCamdenMapChange() {
             // A closed map has no say over the cards at all: no view or shape filtering
             // (applyCamdenMap), and no card held at the front from a dot click.
-            if (!camdenMap.isOpen()) camdenPinnedCase = null;
+            if (!camdenMap.isOpen() && !camdenPinFromLog) camdenPinnedCase = null;
             if (!camdenDataCache) return;
             // While a search is overriding the map the cards do not depend on it, so
             // only the dots and the summary need refreshing.
@@ -2245,6 +2245,16 @@
         // be read next to the map. It stays there until another dot is clicked or it
         // is dismissed; the rest of the cards keep their order.
         let camdenPinnedCase = null;
+        // /camden.html?case=<instrument #> (the Camden Log's "Open card" link) pins that
+        // card to the top, even when the current filters would hide it.
+        let camdenPinFromLog = false;
+        let camdenLogCardScrolled = false;
+        (function () {
+            const linked = new URLSearchParams(location.search).get('case');
+            if (!linked) return;
+            camdenPinnedCase = String(linked).replace(/[^\w.\-]/g, '');
+            camdenPinFromLog = !!camdenPinnedCase;
+        })();
 
         function pinCardForCase(id) {
             camdenPinnedCase = id;
@@ -2260,6 +2270,8 @@
 
         function unpinMapCard() {
             camdenPinnedCase = null;
+            camdenPinFromLog = false;
+            if (location.search) history.replaceState(null, '', location.pathname);
             loadData(false);
         }
 
@@ -2278,8 +2290,12 @@
             const first = document.querySelector('#casesGrid .property-card');
             if (!first || !camdenRenderState || !camdenRenderState.cases[0] || !camdenRenderState.cases[0]._mapPinned) return;
             first.classList.add('map-pinned');
+            if (camdenPinFromLog && !camdenLogCardScrolled) {
+                camdenLogCardScrolled = true;
+                setTimeout(() => first.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+            }
             first.insertAdjacentHTML('afterbegin',
-                '<div class="map-pin-bar"><span>Selected on the map</span>' +
+                '<div class="map-pin-bar"><span>' + (camdenPinFromLog ? 'Opened from the Camden Log' : 'Selected on the map') + '</span>' +
                 '<button type="button" onclick="unpinMapCard()" title="Put this card back in its place">&#10005;</button></div>');
         }
 
@@ -2377,6 +2393,11 @@
             document.getElementById('mortgageCount').textContent = cases.filter(c => c.plaintiffType === 'MORTGAGE').length;
             document.getElementById('taxLienCount').textContent = cases.filter(c => c.plaintiffType === 'TAX_LIEN').length;
             document.getElementById('caseCount').textContent = `(${cases.length})`;
+
+            if (camdenPinFromLog && camdenPinnedCase && !cases.some(c => mapCaseId(c) === camdenPinnedCase)) {
+                const linked = ((camdenDataCache && camdenDataCache.cases) || []).find(c => mapCaseId(c) === camdenPinnedCase);
+                if (linked) cases = [linked, ...cases];
+            }
 
             if (cases.length === 0) {
                 camdenRenderedKey = null;

@@ -387,6 +387,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .peek-more { font-size: 11.5px; color: var(--ink-3); margin-top: 4px; }
 .pop textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--accent); border-radius: 7px; background: var(--surface); outline: none; resize: vertical; font: inherit; }
 .pop .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; }
+.card-link { text-decoration: none; font-weight: 700; color: var(--accent-ink); padding: 0 4px; border-radius: 4px; }
+.card-link:hover { background: var(--accent-soft); }
 .docket-cell { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
 .new-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); flex: 0 0 auto; }
 .dk-row { display: grid; grid-template-columns: 78px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--hairline); font-size: 12.5px; }
@@ -951,7 +953,15 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     const num = docketOf(p);
     if (!num) return addHint();
     const c = p.court;
-    return '<span class="docket-cell">' + (c && c.actionChanged ? '<span class="new-dot" title="New court activity"></span>' : "") + esc(num) + "</span>";
+    return '<span class="docket-cell">' + (c && c.actionChanged ? '<span class="new-dot" title="New court activity"></span>' : "") + esc(num) + "</span>" +
+      (c && c.instrumentNumber ? cardLink(c.instrumentNumber, true) : "");
+  }
+  // Opens the property's card on the Camden Pipeline (pinned to the top), in a new tab.
+  function cardLink(inst, compact) {
+    const href = "/camden.html?case=" + encodeURIComponent(inst);
+    return compact
+      ? ' <a class="card-link" href="' + href + '" target="_blank" rel="noopener" data-nolink title="Open this card on the Camden Pipeline">↗</a>'
+      : '<a class="btn small" href="' + href + '" target="_blank" rel="noopener" style="text-decoration:none">Open card on Camden Pipeline ↗</a>';
   }
   function docketHistoryHtml(p, limit) {
     const c = p.court;
@@ -1193,6 +1203,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
           (court.actionCount ? ' <span class="small">(' + court.actionCount + " total)</span>" : "") +
           "<div>" + esc(court.latestActionText || "No court actions pulled yet. Run the court status script on the Camden Pipeline page.") + "</div></div>" +
           ((court.history || []).length ? '<details><summary>Docket history (' + court.history.length + ' filings)</summary><div class="dk-list">' + docketHistoryHtml(p) + "</div></details>" : "") +
+          '<div style="margin-top:8px">' + cardLink(court.instrumentNumber) + "</div>" +
           '<div class="small" style="margin-top:8px">' + (court.auto ? "Matched automatically by address (" + esc(court.caseAddress) + "). " : "Linked by hand. ") +
           '<button class="linkish" data-unlink="' + p.id + '">Not this case</button> · <button class="linkish" data-relink="' + p.id + '">Use a different case #</button></div></div>'
       : '<div class="court"><div class="small">' + (p.caseLink === "none" ? "Marked as having no pipeline case. " : (p.caseLink ? "Case " + esc(p.caseLink) + " isn't in the Camden pipeline data. " : "No Camden pipeline case matched this address. ")) + "</div>" +
