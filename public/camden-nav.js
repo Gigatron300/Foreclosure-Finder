@@ -126,3 +126,25 @@
         }
     };
 })();
+
+// CivilView only serves a sale's detail page to a browser session that has opened
+// the county's search page first; a cold link lands on its county index
+// (/Home/Index?aspxerrorpath=/Sales/SaleDetails). So a click on a detail link opens
+// the Camden search page in a new tab, then moves that tab to the detail page once
+// the session cookie is set.
+(function () {
+    var SEARCH = 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=1';
+    document.addEventListener('click', function (e) {
+        if (e.button !== 0 || !e.target.closest) return;
+        var a = e.target.closest('a[href*="salesweb.civilview.com/Sales/SaleDetails"]');
+        if (!a) return;
+        e.preventDefault();
+        e.stopPropagation();
+        var w = window.open(SEARCH, '_blank');
+        if (!w) { window.open(a.href, '_blank', 'noopener'); return; }
+        try { w.opener = null; } catch (err) { /* already navigated */ }
+        setTimeout(function () {
+            try { w.location.href = a.href; } catch (err) { window.open(a.href, '_blank', 'noopener'); }
+        }, 3000);
+    }, true);
+})();
