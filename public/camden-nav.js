@@ -72,6 +72,30 @@
         return true;
     }
 
+    // Opens (or switches to) the other page's own tab, keeping the two connected.
+    function go(target, url) {
+        if (connected(target) && bringForward(target)) return;
+        refs[target] = window.open(url, 'camden-' + target);
+        try { sessionStorage.setItem('camdenNavOpened-' + target, '1'); } catch (e) {}
+    }
+
+    // The top nav's "Camden Log" (on the Pipeline) and "Camden Pipeline" (on the log)
+    // open the other page in its own tab instead of replacing this one, so the two
+    // tabs are always connected and can switch to each other.
+    var NAV_TARGETS = { '/camden-log.html': 'log', '/camden.html': 'pipeline' };
+    var PAGE_TARGET = { '/camden-log.html': 'log', '/camden.html': 'pipeline', '/camden-track': 'pipeline' };
+    document.addEventListener('click', function (e) {
+        var a = e.target.closest && e.target.closest('.nav-links a[href]');
+        if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        var path = a.getAttribute('href');
+        var target = NAV_TARGETS[path];
+        var here = PAGE_TARGET[location.pathname.replace(/\/+$/, '')];
+        // Only a jump between the two pages; Camden Track -> Camden Pipeline stays normal.
+        if (!target || !here || target === here) return;
+        e.preventDefault();
+        go(target, path);
+    }, true);
+
     window.CamdenNav = {
         // This page answers requests for `target` ('pipeline' or 'log'); fn returns
         // false when it can't show the property (e.g. not signed in yet).
@@ -80,6 +104,7 @@
             handler = fn;
             try { window.name = 'camden-' + target; } catch (e) {}
         },
+        go: go,
         open: function (target, payload, url) {
             var name = 'camden-' + target;
             if (!ch) { refs[target] = window.open(url, name); return; }
