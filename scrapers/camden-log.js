@@ -639,11 +639,17 @@ function syncSheriffListing(p, found) {
     status: String(l.status || '').trim(),
     sheriffNumber: l.sheriffNumber || '',
     url: l.detailUrl || '',
-    matchedBy: found.by
+    matchedBy: found.by,
+    // Set when the sale has left the open list (see scrapers/sheriff-outcomes.js).
+    outcome: l.outcome || '',
+    outcomeLabel: l.outcomeLabel || '',
+    outcomeDate: l.outcomeDate || ''
   };
   const prev = p.sheriffAuto || {};
   const same = prev.saleDate === next.saleDate && prev.upset === next.upset && prev.status === next.status
-    && prev.url === next.url && prev.matchedBy === next.matchedBy;
+    && prev.url === next.url && prev.matchedBy === next.matchedBy
+    && (prev.outcome || '') === next.outcome && (prev.outcomeLabel || '') === next.outcomeLabel
+    && (prev.outcomeDate || '') === next.outcomeDate;
   if (same) return false;
 
   const firstTime = !prev.saleDate && prev.upset == null;
@@ -653,7 +659,9 @@ function syncSheriffListing(p, found) {
   p.sheriffAuto = { ...next, syncedAt: new Date().toISOString() };
 
   const upsetText = upset != null ? `, upset $${Math.round(upset).toLocaleString()}` : '';
-  if (firstTime) addHistory(p, 'Sheriff Sales', `Sheriff sale detected: ${next.saleDate || 'date TBD'}${upsetText} (${next.status || 'listed'})`);
+  if (next.outcome && (prev.outcome || '') !== next.outcome) addHistory(p, 'Sheriff Sales', `Off the sheriff sale list: ${next.outcomeLabel}${next.outcomeDate ? ` on ${next.outcomeDate}` : ''}${next.status ? ` (CivilView: ${next.status})` : ''}`);
+  else if (!next.outcome && prev.outcome) addHistory(p, 'Sheriff Sales', `Back on the sheriff sale list: ${next.saleDate || 'date TBD'}`);
+  else if (firstTime) addHistory(p, 'Sheriff Sales', `Sheriff sale detected: ${next.saleDate || 'date TBD'}${upsetText} (${next.status || 'listed'})`);
   else if (dateChanged) addHistory(p, 'Sheriff Sales', `Sheriff sale moved to ${next.saleDate}${next.status ? ` (${next.status})` : ''}`);
   else if (prev.upset !== upset) addHistory(p, 'Sheriff Sales', `Upset changed to $${Math.round(upset || 0).toLocaleString()}`);
   else if (prev.status !== next.status) addHistory(p, 'Sheriff Sales', `Sheriff sale status: ${next.status}`);

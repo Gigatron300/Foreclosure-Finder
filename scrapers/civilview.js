@@ -54,6 +54,11 @@ function extractDetailDataInPage() {
   };
 
   const statusHistory = getStatusHistory();
+  // The heading reads "Status History (Current Status:Bankruptcy - 10/2/2026)".
+  // That is the real status: rows can be logged after it (an adjournment after a
+  // bankruptcy or a cancellation), so the last history row is not reliable.
+  const currentMatch = (document.body.innerText || '').match(/Current Status:\s*([^)\n]*?)\s*(?:-\s*\d{1,2}\/\d{1,2}\/\d{4})?\s*\)/i);
+  const currentStatus = currentMatch ? currentMatch[1].trim() : '';
 
   const skipLabels = ['sheriff', 'date', 'attorney', 'plaintiff', 'defendant', 'address',
     'parcel', 'township', 'court case', 'description', 'phone', 'status', 'property note'];
@@ -98,7 +103,7 @@ function extractDetailDataInPage() {
     parcel: getField('parcel'),
     township: getField('township'),
     description: getField('description'),
-    status: statusHistory.length > 0 ? statusHistory[statusHistory.length - 1].status : 'Scheduled',
+    status: currentStatus || (statusHistory.length > 0 ? statusHistory[statusHistory.length - 1].status : 'Scheduled'),
     statusHistory,
     detailItemCount,
     tdCount
@@ -493,4 +498,4 @@ async function scrapeCounty(browser, county, { existingPropertyIds = new Set() }
   return properties;
 }
 
-module.exports = { scrapeCounty };
+module.exports = { scrapeCounty, parseAddress };

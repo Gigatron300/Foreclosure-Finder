@@ -28,6 +28,7 @@ const {
   buildSheriffMatcher, syncSheriffListing, SIGNOFF_STAGES, signOffGate
 } = require('./scrapers/camden-log');
 const { importWorkbook: importCamdenWorkbook } = require('./scrapers/camden-log-import');
+const sheriffOutcomes = require('./scrapers/sheriff-outcomes');
 // NOTE: nj-courts-status.js Puppeteer scraper removed - NJ Courts blocks datacenter IPs with CAPTCHA
 // Court status is now checked via browser-based bookmarklet (court-status-bookmarklet.js)
 
@@ -676,7 +677,7 @@ app.post('/api/scrape', checkAuth, async (req, res) => {
   res.json({ message: 'Scrape started', status: lastScrapeStatus });
   try {
     const properties = await runScraper();
-    syncCamdenLogSheriffSales().catch(e => console.warn('Camden Log sheriff sync failed:', e.message));
+    afterSheriffScrape();
     lastScrapeStatus = { completed: new Date().toISOString(), status: 'completed', propertiesFound: properties.length };
   } catch (error) {
     lastScrapeStatus = { completed: new Date().toISOString(), status: 'error', error: error.message };
@@ -2092,8 +2093,18 @@ function withCourt(p, match) {
 async function syncCamdenLogSheriffSales() {
   const sheriff = await readJsonFileSafe(DATA_FILE, null);
   const listings = (sheriff && sheriff.properties) || [];
-  if (!listings.length) return 0;
-  const matchSheriff = buildSheriffMatcher(listings);
+  // Sales that left the open list (buy back, bankruptcy, cancelled, ...). The open
+  // list wins when a property is on both.
+  const offList = (await resolvedSheriffOutcomes()).map(o => ({
+    county: 'Camden', courtCase: o.courtCase, address: o.street, city: o.city,
+    salesDate: o.salesDate, debtAmount: o.upset, status: o.currentStatus || o.outcome.status,
+    sheriffNumber: o.sheriffNumber, detailUrl: o.detailUrl,
+    outcome: o.outcome.key, outcomeLabel: o.outcome.label, outcomeDate: o.outcome.date
+  }));
+  if (!listings.length && !offList.length) return 0;
+  const matchOpen = buildSheriffMatcher(listings);
+  const matchOff = buildSheriffMatcher(offList);
+  const matchSheriff = (p, docket) => matchOpen(p, docket) || matchOff(p, docket);
   const matchCase = await camdenCourtMatcher();
   const needsSync = p => {
     const c = matchCase(p);
@@ -2111,6 +2122,88 @@ async function syncCamdenLogSheriffSales() {
     return n;
   });
 }
+
+// ---- Sheriff sale outcomes (sales that left the open list) ----
+const SHERIFF_OUTCOMES_FILE = path.join(CONFIG.outputDir, 'sheriff-outcomes.json');
+let sheriffOutcomeScan = null; // in-flight scan promise
+
+async function resolvedSheriffOutcomes() {
+  const store = await readJsonFileSafe(SHERIFF_OUTCOMES_FILE, null);
+  if (!store) return [];
+  const log = await camdenLogStore.read();
+  return sheriffOutcomes.resolveOutcomes(store, await readCamdenCasesForLog(), Object.values(log.properties || {}));
+}
+
+function runSheriffOutcomeScan() {
+  if (sheriffOutcomeScan) return sheriffOutcomeScan;
+  sheriffOutcomeScan = (async () => {
+    const sheriff = await readJsonFileSafe(DATA_FILE, null);
+    const log = await camdenLogStore.read();
+    return sheriffOutcomes.scanSheriffOutcomes({
+      file: SHERIFF_OUTCOMES_FILE,
+      openListings: (sheriff && sheriff.properties) || [],
+      cases: await readCamdenCasesForLog(),
+      logProperties: Object.values(log.properties || {})
+    });
+  })().finally(() => { sheriffOutcomeScan = null; });
+  return sheriffOutcomeScan;
+}
+
+// After each sheriff scrape: check the Sold\Cancelled list, then refresh the log.
+// Each scan reads at most 40 detail pages. While more are queued (the first run
+// after deploy, or a busy week) another batch follows every 20 minutes until the
+// queue is empty or CivilView stops serving pages; then the nightly run takes over.
+const OUTCOME_BATCH_GAP_MS = 20 * 60 * 1000;
+let outcomeBatchTimer = null;
+function afterSheriffScrape() {
+  clearTimeout(outcomeBatchTimer);
+  outcomeBatchTimer = null;
+  runSheriffOutcomeScan()
+    .then(summary => {
+      if (summary && summary.pending > 0 && summary.fetched > 0 && !summary.stoppedEarly) {
+        console.log(`  📜 ${summary.pending} sheriff outcome pages still queued; next batch in 20 min`);
+        outcomeBatchTimer = setTimeout(() => {
+          // Let the sheriff scrape have CivilView to itself.
+          if (isScrapingInProgress) outcomeBatchTimer = setTimeout(afterSheriffScrape, OUTCOME_BATCH_GAP_MS);
+          else afterSheriffScrape();
+        }, OUTCOME_BATCH_GAP_MS);
+      }
+    })
+    .catch(e => console.warn('Sheriff outcome scan failed:', e.message))
+    .then(() => syncCamdenLogSheriffSales())
+    .catch(e => console.warn('Camden Log sheriff sync failed:', e.message));
+}
+
+app.get('/api/camden/sheriff-outcomes', async (req, res) => {
+  try {
+    const store = await readJsonFileSafe(SHERIFF_OUTCOMES_FILE, null);
+    const records = await resolvedSheriffOutcomes();
+    const byInstrument = {};
+    for (const r of records) {
+      if (!r.instrumentNumber) continue;
+      const prev = byInstrument[r.instrumentNumber];
+      // Several sheriff #s can point at one case (relisted); keep the latest sale.
+      const t = s => { const m = String(s || '').match(/(\d+)\/(\d+)\/(\d{4})/); return m ? +m[3] * 1e4 + +m[1] * 100 + +m[2] : 0; };
+      if (!prev || t(r.salesDate) >= t(prev.salesDate)) byInstrument[r.instrumentNumber] = r;
+    }
+    res.json({
+      lastScan: (store && store.lastScan) || null,
+      lastSummary: (store && store.lastSummary) || null,
+      scanning: !!sheriffOutcomeScan,
+      records,
+      byInstrument
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/camden/sheriff-outcomes/scan', (req, res) => {
+  if (!isOwner(req.headers['x-auth-token'])) return res.status(403).json({ error: 'Owner password required' });
+  const already = !!sheriffOutcomeScan;
+  if (!already) afterSheriffScrape();
+  res.json({ started: !already, scanning: true });
+});
 
 // Fills a blank Lien from the linked Camden Pipeline case (Mortgage / Tax / Government).
 // A Lien someone typed is never overwritten. Only writes when something changes.
@@ -3182,6 +3275,11 @@ ensureDataDir().then(() => {
     
     // Schedule automatic jobs
     scheduleNightlySheriffScrape();   // 2 AM ET
+    // First deploy (no outcome file yet) or a restart with pages still queued:
+    // start the sheriff outcome batches a minute after boot instead of waiting for 5 AM.
+    readJsonFileSafe(SHERIFF_OUTCOMES_FILE, null).then(s => {
+      if (!s || (s.lastSummary && s.lastSummary.pending > 0)) setTimeout(afterSheriffScrape, 60 * 1000);
+    }).catch(() => {});
     // scheduleNightlyPipelineScrape();  // 3 AM ET — disabled; pipeline scrape is run manually
   });
 });
@@ -3332,7 +3430,7 @@ function scheduleNightlySheriffScrape() {
       
       try {
         const properties = await runScraper();
-    syncCamdenLogSheriffSales().catch(e => console.warn('Camden Log sheriff sync failed:', e.message));
+        afterSheriffScrape();
         lastScrapeStatus = {
           completed: new Date().toISOString(),
           status: 'completed',

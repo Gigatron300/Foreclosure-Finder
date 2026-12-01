@@ -551,6 +551,14 @@
             letter-spacing: 0.4px;
             white-space: nowrap;
         }
+        /* Off the open sale list (see /api/camden/sheriff-outcomes). */
+        .sheriff-flag.out-good { border-color: color-mix(in srgb, var(--success) 40%, transparent); background: var(--success-tint); color: var(--success); }
+        .sheriff-flag.out-warn { border-color: color-mix(in srgb, var(--warning) 40%, transparent); background: var(--warning-tint); color: var(--warning); }
+        .sheriff-flag.out-info { border-color: color-mix(in srgb, var(--info) 35%, transparent); background: var(--info-tint); color: var(--info); }
+        .sheriff-flag.out-muted { border-color: var(--border-strong); background: transparent; color: var(--muted); }
+        .sheriff-flag[class*="out-"] .sheriff-dot { background: currentColor; box-shadow: none; }
+        a.sheriff-flag { text-decoration: none; }
+        .sheriff-flag-date { font-weight: 500; opacity: 0.75; margin-left: 2px; }
         .sheriff-dot {
             width: 6px;
             height: 6px;
@@ -1313,6 +1321,7 @@
         let camdenDataCachePromise = null;
         let camdenSheriffAddressKeys = null;
         let camdenSheriffAddressKeysPromise = null;
+        let camdenSheriffOutcomesPromise = null;
         const TYPE_FILTER_LABELS = {
             MORTGAGE: 'Mortgage Only',
             TAX_LIEN: 'Tax Lien Only',
@@ -2485,7 +2494,7 @@
             // don't lock the browser. The full filtered/sorted list is held
             // in camdenRenderState; only a slice is in the DOM at a time.
             if (camdenLoadMoreObserver) camdenLoadMoreObserver.disconnect();
-            camdenRenderState = { cases: list, addressCounts: camdenRenderContext.addressCounts, sheriffKeys: camdenRenderContext.sheriffKeys };
+            camdenRenderState = { cases: list, addressCounts: camdenRenderContext.addressCounts, sheriffKeys: camdenRenderContext.sheriffKeys, sheriffOutcomes: camdenRenderContext.sheriffOutcomes || {} };
             camdenRenderCursor = 0;
             grid.innerHTML = '';
             renderNextCasePage(fromMap ? CAMDEN_MAP_PAGE_SIZE : CAMDEN_PAGE_SIZE);
@@ -2495,7 +2504,7 @@
         function renderNextCasePage(pageSize) {
             const grid = document.getElementById('casesGrid');
             if (!grid || !camdenRenderState) return;
-            const { cases, addressCounts, sheriffKeys } = camdenRenderState;
+            const { cases, addressCounts, sheriffKeys, sheriffOutcomes } = camdenRenderState;
 
             const existingSentinel = document.getElementById('casesLoadMore');
             if (existingSentinel) existingSentinel.remove();
@@ -2506,7 +2515,8 @@
                 const repeatCount = key ? (addressCounts.get(key) || 1) : 1;
                 const caseSheriffKeys = getCaseSheriffKeys(c);
                 const onSheriffSale = caseSheriffKeys.some(k => sheriffKeys.has(k));
-                return createCard(c, repeatCount, onSheriffSale);
+                const sheriffOutcome = onSheriffSale ? null : (sheriffOutcomes && sheriffOutcomes[String(c.instrumentNumber)]) || null;
+                return createCard(c, repeatCount, onSheriffSale, sheriffOutcome);
             }).join('');
             grid.insertAdjacentHTML('beforeend', html);
             camdenRenderCursor = end;
@@ -2657,10 +2667,11 @@
                     if (!key) continue;
                     addressCounts.set(key, (addressCounts.get(key) || 0) + 1);
                 }
-                const sheriffKeys = await getCamdenSheriffAddressKeys();
+                const [sheriffKeys, sheriffOutcomes] = await Promise.all([getCamdenSheriffAddressKeys(), getCamdenSheriffOutcomes()]);
                 camdenRenderContext = {
                     addressCounts,
                     sheriffKeys,
+                    sheriffOutcomes,
                     emptyMessage: TRACK_VIEW
                         ? (allCases.length ? 'No tracked cards match these filters.' : 'No tracked cards yet. Mark a card TRACK on the Camden Pipeline tab and it shows up here.')
                         : 'No cases found. Upload a CSV to get started.'
@@ -2796,6 +2807,39 @@
         function getCaseSheriffKeys(c) {
             if (!c || !c.propertyAddress) return [];
             return getStreetTownMatchKeys(c.propertyAddress, c.town);
+        }
+
+        // Sales that left the open list, keyed by case instrument number:
+        // { outcome: { key, label, tone, advice, status, ... }, sheriffNumber, salesDate, detailUrl, statusHistory }
+        function getCamdenSheriffOutcomes() {
+            if (camdenSheriffOutcomesPromise) return camdenSheriffOutcomesPromise;
+            camdenSheriffOutcomesPromise = fetch('/api/camden/sheriff-outcomes', { headers: { 'X-Auth-Token': authToken } })
+                .then(r => r.ok ? r.json() : {})
+                .then(d => d.byInstrument || {})
+                .catch(e => { console.warn('Unable to load sheriff outcomes:', e.message); return {}; });
+            return camdenSheriffOutcomesPromise;
+        }
+
+        function sheriffOutcomeBadge(r) {
+            const o = r.outcome || {};
+            const esc = s => String(s || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+            const hist = (r.statusHistory || []).map(h => `${h.date}  ${h.status}${h.name ? ' (' + h.name + ')' : ''}`).join('\n');
+            const tip = [
+                `Off the sheriff sale list${r.sheriffNumber ? ' · ' + r.sheriffNumber : ''}${r.salesDate ? ' · last sale date ' + r.salesDate : ''}`,
+                o.key === 'BUYBACK' ? `Sold back to ${o.filedBy || 'the plaintiff'} on ${o.date || '?'}${o.buyBackAmount ? ' for ' + o.buyBackAmount : ''}` : '',
+                `CivilView status: ${o.status || 'unknown'}${o.statusDate ? ' (' + o.statusDate + ')' : ''}`,
+                o.vacate ? `Docket: ${o.vacate.date} ${o.vacate.text}` : '',
+                o.advice || '',
+                hist ? '\nStatus history:\n' + hist : '',
+                r.detailUrl ? '\nClick to open on CivilView' : ''
+            ].filter(Boolean).join('\n');
+            const date = o.date || o.statusDate || r.salesDate || '';
+            // Fixed label (one of 7 outcomes); the date is shown beside it, not part of it.
+            const inner = `<span class="sheriff-dot"></span>${esc(o.label || 'Off sale list')}${date ? `<span class="sheriff-flag-date">${esc(date)}</span>` : ''}`;
+            const cls = `sheriff-flag out-${esc(o.tone || 'muted')}`;
+            return r.detailUrl
+                ? `<a class="${cls}" href="${esc(r.detailUrl)}" target="_blank" rel="noopener" title="${esc(tip)}" onclick="event.stopPropagation()">${inner}</a>`
+                : `<span class="${cls}" title="${esc(tip)}">${inner}</span>`;
         }
 
         async function getCamdenSheriffAddressKeys() {
@@ -3105,7 +3149,7 @@
             }, 1500);
         }
 
-        function createCard(c, repeatCount = 1, onSheriffSale = false) {
+        function createCard(c, repeatCount = 1, onSheriffSale = false, sheriffOutcome = null) {
             const address = c.propertyAddress || 'Address pending';
             const town = c.town || '';
             // Show the USPS place ("BLACKWOOD") over the Clerk's township
@@ -3255,6 +3299,7 @@
                             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
                                 ${wippUrl ? `<a href="${wippUrl}" target="_blank" rel="noopener" class="wipp-link" title="Open the WIPP tax lookup for ${town}">WIPP</a>` : ''}
                                 ${onSheriffSale ? `<span class="sheriff-flag" title="This address appears in Sheriff Sales data"><span class="sheriff-dot"></span>On Sheriff Sale</span>` : ''}
+                                ${sheriffOutcome ? sheriffOutcomeBadge(sheriffOutcome) : ''}
                                 ${(() => { const info = defendantRecord(c); return info ? repeatDefendantBadge(info) : ''; })()}
                                 ${isRepeatAddress ? `<span class="repeat-flag" title="This address appears in ${repeatCount} cases"><span class="repeat-dot"></span>Repeat x${repeatCount}</span>` : ''}
                             </div>
