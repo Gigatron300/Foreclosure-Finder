@@ -53,7 +53,7 @@ const OUTCOMES = {
   },
   DISMISSED: {
     label: 'Dismissed / vacated', tone: 'muted', rank: 7,
-    advice: 'Defendant adjournment plus a motion/order to vacate on the docket. The case is likely dismissed and wrapped.'
+    advice: 'The court case is closed, or it was vacated with no new judgment or writ since. Likely dismissed and wrapped.'
   }
 };
 
@@ -82,7 +82,15 @@ const DECISIVE = [
   ['SETTLED', /settl/i]
 ];
 
-function classifyOutcome(rec, docketActions) {
+const REVIVE_RE = /FINAL JUDGMENT|WRIT OF EXECUTION|AMENDED COMPLAINT/i;
+// "3/4/2026" or "03/06/2026" -> sortable number (0 when missing).
+function usDateValue(s) {
+  const m = String(s || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m ? +m[3] * 10000 + +m[1] * 100 + +m[2] : 0;
+}
+
+// courtCase: the matched Camden Pipeline case (courtStatus), when there is one.
+function classifyOutcome(rec, docketActions, courtCase) {
   const history = Array.isArray(rec.statusHistory) ? rec.statusHistory : [];
   const current = rec.currentStatus || (history.length ? history[history.length - 1].status : '');
   const lastRow = re => [...history].reverse().find(h => re.test(h.status));
@@ -98,17 +106,47 @@ function classifyOutcome(rec, docketActions) {
     reasons.push(`CivilView's current status still reads "${current}", but the history has ${row.status} on ${row.date}.`);
   }
 
-  const vacate = (docketActions || []).find(a => VACATE_RE.test(String((a && a.docketText) || '')));
-  // Rule of thumb from the team: a defendant adjournment followed by a motion to
-  // vacate on the court docket means the case was dismissed. A buy back, sale or
-  // settlement already decided the case, so those keep their tag.
+  const actions = (docketActions || []).filter(a => a && a.docketText);
+  const actDate = a => usDateValue(a.filedDate || a.entryDate);
+  const vacates = actions.filter(a => VACATE_RE.test(a.docketText));
+  const vacate = vacates.length ? vacates.reduce((x, y) => (actDate(y) > actDate(x) ? y : x)) : null;
+  // Activity that restarts the foreclosure: a new judgment, writ or amended complaint.
+  const revivals = actions.filter(a => REVIVE_RE.test(a.docketText));
+  const lastRevivalAfter = t => revivals.filter(a => actDate(a) > t).sort((a, b) => actDate(a) - actDate(b));
+
+  // A vacate on the docket means a dismissal only when nothing restarted the case
+  // after it. Plaintiffs also vacate their own judgment to fix it (add missed heirs
+  // or spouses), then file an amended complaint and get a new judgment and writ.
+  // The court marking the case CLOSED is the stronger signal.
   const hadDefAdj = history.some(h => /defendant adjourn/i.test(h.status));
-  if (!row && vacate && hadDefAdj) {
-    if (key !== 'DISMISSED') reasons.push(`CivilView says ${current || 'off list'}; a defendant adjournment plus a motion to vacate on the docket means it was likely dismissed.`);
-    key = 'DISMISSED';
+  const courtClosed = String((courtCase && courtCase.courtStatus) || '').toUpperCase() === 'CLOSED';
+  if (!row && key !== 'BANKRUPTCY') {
+    if (courtClosed) {
+      if (key !== 'DISMISSED') reasons.push(`CivilView says ${current || 'off list'}, and the court case is marked CLOSED.`);
+      key = 'DISMISSED';
+    } else if (vacate && hadDefAdj && !lastRevivalAfter(actDate(vacate)).length) {
+      if (key !== 'DISMISSED') reasons.push(`CivilView says ${current || 'off list'}; a defendant adjournment plus a vacate on the docket, with no new judgment or writ since, means it was likely dismissed.`);
+      key = 'DISMISSED';
+    }
   }
   if (!row && key === 'BANKRUPTCY') row = lastRow(/bankrupt/i) || null;
   if (!row && current) row = [...history].reverse().find(h => h.status === current && (!rec.currentStatusDate || h.date === rec.currentStatusDate)) || null;
+
+  // Not a final outcome, but the case moved again after it: say so.
+  if (!['BUYBACK', 'PURCHASED', 'SETTLED', 'DISMISSED'].includes(key)) {
+    const since = usDateValue(rec.currentStatusDate || (row && row.date));
+    const later = lastRevivalAfter(since);
+    if (later.length) {
+      const pick = re => later.filter(a => re.test(a.docketText)).pop();
+      const parts = [
+        [pick(/FINAL JUDGMENT/i), 'new final judgment'],
+        [pick(/WRIT OF EXECUTION/i), 'writ of execution'],
+        [pick(/AMENDED COMPLAINT/i), 'amended complaint']
+      ].filter(p => p[0]).sort((x, y) => actDate(x[0]) - actDate(y[0]))
+        .map(([a, what]) => `${what} ${a.filedDate || a.entryDate}`);
+      reasons.push(`The case kept going after this: ${parts.join(', ')}. A new sheriff sale is likely.`);
+    }
+  }
 
   const meta = OUTCOMES[key];
   const amount = row && row.amount && !/^\$?0(\.00)?$/.test(row.amount.replace(/,/g, '')) ? row.amount : '';
@@ -475,7 +513,7 @@ function resolveOutcomes(store, cases, logProperties) {
     // queued: no status yet, so no tag until a batch reads it.
     if (!r.detailFetchedAt && !r.currentStatus && !(r.statusHistory && r.statusHistory.length)) continue;
     const c = index.caseFor(r);
-    const outcome = classifyOutcome(r, c && c.courtCaseActions);
+    const outcome = classifyOutcome(r, c && c.courtCaseActions, c);
     out.push({
       sheriffNumber: r.sheriffNumber,
       address: [r.street, r.city].filter(Boolean).join(', '),
