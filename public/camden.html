@@ -557,7 +557,29 @@
         .sheriff-flag.out-info { border-color: color-mix(in srgb, var(--info) 35%, transparent); background: var(--info-tint); color: var(--info); }
         .sheriff-flag.out-muted { border-color: var(--border-strong); background: transparent; color: var(--muted); }
         .sheriff-flag[class*="out-"] .sheriff-dot { background: currentColor; box-shadow: none; }
-        a.sheriff-flag { text-decoration: none; }
+        button.sheriff-flag { font-family: inherit; cursor: pointer; }
+        button.sheriff-flag:hover { filter: brightness(0.95); }
+        /* Sheriff outcome side panel */
+        .sp-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.3); z-index: 2000; display: flex; justify-content: flex-end; }
+        .sp-bg[hidden] { display: none; }
+        .sp-panel { position: relative; background: var(--surface); color: var(--ink); width: min(520px, 100%); height: 100%; overflow-y: auto;
+            box-shadow: -12px 0 40px rgba(0,0,0,0.2); padding: 22px 22px 28px; box-sizing: border-box; }
+        .sp-close { position: absolute; top: 12px; right: 14px; border: none; background: transparent; color: var(--ink-2); font-size: 1.6rem; line-height: 1; cursor: pointer; padding: 4px 8px; border-radius: 8px; }
+        .sp-close:hover { background: var(--bg); }
+        .sp-head h3 { margin: 8px 40px 0 0; font-size: 1.15rem; }
+        .sp-advice { margin: 10px 0 14px; color: var(--ink-2); font-size: 0.88rem; line-height: 1.45; }
+        .sp-facts { display: grid; gap: 6px; margin-bottom: 18px; }
+        .sp-fact { display: grid; grid-template-columns: 130px 1fr; gap: 10px; font-size: 0.85rem; }
+        .sp-fact span { color: var(--muted); }
+        .sp-fact b { font-weight: 600; overflow-wrap: anywhere; }
+        .sp-panel h4 { margin: 0 0 8px; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+        .sp-table-wrap { overflow-x: auto; }
+        .sp-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+        .sp-table th { text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); padding: 6px 8px 6px 0; }
+        .sp-table td { border-bottom: 1px solid var(--border); padding: 7px 8px 7px 0; vertical-align: top; }
+        .sp-table tr.sp-current td { font-weight: 700; background: var(--brand-gold-tint); }
+        .sp-note { font-size: 0.75rem; color: var(--muted); margin: 10px 0 0; line-height: 1.45; }
+        @media (max-width: 560px) { .sp-fact { grid-template-columns: 1fr; gap: 0; } }
         .sheriff-flag-date { font-weight: 500; opacity: 0.75; margin-left: 2px; }
         .sheriff-dot {
             width: 6px;
@@ -1269,6 +1291,12 @@
                 <option value="PASS">
             </datalist>
 
+            <div class="sp-bg" id="sheriffPanel" hidden onclick="if (event.target === this) closeSheriffPanel()">
+                <aside class="sp-panel" role="dialog" aria-modal="true" aria-labelledby="sheriffPanelTitle">
+                    <button type="button" class="sp-close" onclick="closeSheriffPanel()" aria-label="Close">&times;</button>
+                    <div id="sheriffPanelBody"></div>
+                </aside>
+            </div>
             <div class="pass-modal-bg" id="passModal" hidden>
                 <div class="pass-modal" role="dialog" aria-labelledby="passModalTitle">
                     <h3 id="passModalTitle">Pass on this property</h3>
@@ -2870,27 +2898,71 @@
             updateMultiFilterButtonText('sheriffFilterButton', selected, 'All Sheriff Sale', SHERIFF_FILTER_LABELS);
         }
 
+        // (escHtml is defined further down in this script.)
+        const sheriffOutcomeRecords = new Map(); // sheriff # -> record, for the side panel
+
+        // Card tag. Clicking it opens the side panel (openSheriffPanel) with the saved
+        // status history; nothing is fetched from CivilView.
         function sheriffOutcomeBadge(r) {
             const o = r.outcome || {};
-            const esc = s => String(s || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-            const hist = (r.statusHistory || []).map(h => `${h.date}  ${h.status}${h.name ? ' (' + h.name + ')' : ''}`).join('\n');
-            const tip = [
-                `Off the sheriff sale list${r.sheriffNumber ? ' · ' + r.sheriffNumber : ''}${r.salesDate ? ' · last sale date ' + r.salesDate : ''}`,
-                o.key === 'BUYBACK' ? `Sold back to ${o.filedBy || 'the plaintiff'} on ${o.date || '?'}${o.buyBackAmount ? ' for ' + o.buyBackAmount : ''}` : '',
-                `CivilView status: ${o.status || 'unknown'}${o.statusDate ? ' (' + o.statusDate + ')' : ''}`,
-                o.vacate ? `Docket: ${o.vacate.date} ${o.vacate.text}` : '',
-                o.advice || '',
-                hist ? '\nStatus history:\n' + hist : '',
-                r.detailUrl ? '\nClick to open on CivilView' : ''
-            ].filter(Boolean).join('\n');
+            if (r.sheriffNumber) sheriffOutcomeRecords.set(r.sheriffNumber, r);
             const date = o.date || o.statusDate || r.salesDate || '';
             // Fixed label (one of 7 outcomes); the date is shown beside it, not part of it.
-            const inner = `<span class="sheriff-dot"></span>${esc(o.label || 'Off sale list')}${date ? `<span class="sheriff-flag-date">${esc(date)}</span>` : ''}`;
-            const cls = `sheriff-flag out-${esc(o.tone || 'muted')}`;
-            return r.detailUrl
-                ? `<a class="${cls}" href="${esc(r.detailUrl)}" target="_blank" rel="noopener" title="${esc(tip)}" onclick="event.stopPropagation()">${inner}</a>`
-                : `<span class="${cls}" title="${esc(tip)}">${inner}</span>`;
+            const inner = `<span class="sheriff-dot"></span>${escHtml(o.label || 'Off sale list')}${date ? `<span class="sheriff-flag-date">${escHtml(date)}</span>` : ''}`;
+            return `<button type="button" class="sheriff-flag out-${escHtml(o.tone || 'muted')}" title="Show the sheriff sale history"
+                data-sheriff="${escHtml(r.sheriffNumber)}" onclick="event.stopPropagation(); openSheriffPanel(this.dataset.sheriff)">${inner}</button>`;
         }
+
+        function openSheriffPanel(sheriffNumber) {
+            const r = sheriffOutcomeRecords.get(sheriffNumber);
+            if (!r) return;
+            const o = r.outcome || {};
+            const fact = (label, value) => value ? `<div class="sp-fact"><span>${label}</span><b>${escHtml(value)}</b></div>` : '';
+            const money = v => v ? '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : '';
+            const hist = r.statusHistory || [];
+            // The row CivilView names as Current Status (the last row can be a stale adjournment).
+            let currentIdx = -1;
+            hist.forEach((h, i) => { if (h.status === o.status && (!o.statusDate || h.date === o.statusDate)) currentIdx = i; });
+            const rows = hist.map((h, i) => `<tr${i === currentIdx ? ' class="sp-current"' : ''}>
+                    <td>${escHtml(h.date)}</td><td>${escHtml(h.status)}</td>
+                    <td>${h.amount && h.amount !== '$0.00' ? escHtml(h.amount) : ''}</td><td>${escHtml(h.name)}</td></tr>`).join('');
+            const checked = r.detailFetchedAt ? new Date(r.detailFetchedAt).toLocaleDateString() : '';
+            document.getElementById('sheriffPanelBody').innerHTML = `
+                <div class="sp-head">
+                    <span class="sheriff-flag out-${escHtml(o.tone || 'muted')}"><span class="sheriff-dot"></span>${escHtml(o.label || 'Off sale list')}${o.date ? `<span class="sheriff-flag-date">${escHtml(o.date)}</span>` : ''}</span>
+                    <h3 id="sheriffPanelTitle">${escHtml(r.address || r.street || 'Sheriff sale')}</h3>
+                </div>
+                ${o.advice ? `<p class="sp-advice">${escHtml(o.advice)}</p>` : ''}
+                <div class="sp-facts">
+                    ${o.key === 'BUYBACK' ? fact('Sold to plaintiff', [o.date, o.buyBackAmount && 'for ' + o.buyBackAmount].filter(Boolean).join(' ')) : ''}
+                    ${o.key === 'BUYBACK' ? fact('Bought by', o.filedBy) : ''}
+                    ${o.key === 'BANKRUPTCY' ? fact('Bankruptcy filed', [o.date, o.filedBy && 'by ' + o.filedBy].filter(Boolean).join(' ')) : ''}
+                    ${fact('CivilView status', [o.status, o.statusDate].filter(Boolean).join(' · '))}
+                    ${o.vacate ? fact('Docket', [o.vacate.date, o.vacate.text].filter(Boolean).join(' · ')) : ''}
+                    ${fact('Sheriff #', r.sheriffNumber)}
+                    ${fact('Court case', r.courtCase)}
+                    ${fact('Last sale date', r.salesDate)}
+                    ${fact('Upset', money(r.upset))}
+                    ${fact('Plaintiff', r.plaintiff)}
+                    ${fact('Defendant', r.defendant)}
+                </div>
+                <h4>Status history</h4>
+                ${rows ? `<div class="sp-table-wrap"><table class="sp-table"><thead><tr><th>Date</th><th>Status</th><th>Amount</th><th>Name</th></tr></thead><tbody>${rows}</tbody></table></div>
+                <p class="sp-note">Adjournment dates are the sale date it moved to, so a later adjournment can sort below a cancellation or bankruptcy. The highlighted row is CivilView's current status.</p>`
+                : '<p class="sp-note">No history saved yet.</p>'}
+                ${checked ? `<p class="sp-note">From CivilView, last checked ${escHtml(checked)}.</p>` : ''}`;
+            const panel = document.getElementById('sheriffPanel');
+            panel.hidden = false;
+            panel.querySelector('.sp-close').focus();
+        }
+
+        function closeSheriffPanel() {
+            document.getElementById('sheriffPanel').hidden = true;
+        }
+        document.addEventListener('keydown', e => {
+            const panel = document.getElementById('sheriffPanel');
+            if (e.key === 'Escape' && panel && !panel.hidden) closeSheriffPanel();
+        });
 
         async function getCamdenSheriffAddressKeys() {
             if (camdenSheriffAddressKeys) return camdenSheriffAddressKeys;
