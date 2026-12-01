@@ -49,7 +49,7 @@ const OUTCOMES = {
   },
   SETTLED: {
     label: 'Settled', tone: 'muted', rank: 6,
-    advice: 'Settled (reinstated or paid off). Likely wrapped.'
+    advice: 'Settled before the sale (reinstated or paid off). The amount is what the plaintiff\'s attorney reported. Likely wrapped.'
   },
   DISMISSED: {
     label: 'Dismissed / vacated', tone: 'muted', rank: 7,
@@ -72,41 +72,63 @@ function statusKind(status) {
 
 // rec: a stored record (currentStatus, statusHistory).
 // docketActions: the matched Pipeline case's courtCaseActions ([{docketText, filedDate}]).
+// A decisive event anywhere in the history beats CivilView's Current Status line,
+// which is often left on a later "Scheduled" or adjournment row (sale dates that
+// were booked before the settlement / sale and never happened). Priority:
+// buy back > 3rd party purchase > settled > whatever Current Status says.
+const DECISIVE = [
+  ['BUYBACK', /buy\s*-?\s*back/i],
+  ['PURCHASED', /purchas|\bsold\b|third party|3rd party/i],
+  ['SETTLED', /settl/i]
+];
+
 function classifyOutcome(rec, docketActions) {
   const history = Array.isArray(rec.statusHistory) ? rec.statusHistory : [];
   const current = rec.currentStatus || (history.length ? history[history.length - 1].status : '');
-  let key = statusKind(current);
+  const lastRow = re => [...history].reverse().find(h => re.test(h.status));
   const reasons = [];
 
-  const hadDefAdj = history.some(h => /defendant adjourn/i.test(h.status));
-  const vacate = (docketActions || []).find(a => VACATE_RE.test(String((a && a.docketText) || '')));
-  // Rule of thumb from the team: a defendant adjournment followed by a motion to
-  // vacate on the court docket means the case was dismissed. A buy back or a 3rd
-  // party sale already happened, so those keep their status.
-  if (vacate && hadDefAdj && key !== 'BUYBACK' && key !== 'PURCHASED') {
-    if (key !== 'DISMISSED') reasons.push(`CivilView says ${current || 'off list'}`);
-    key = 'DISMISSED';
+  let key = statusKind(current);
+  let row = null; // the history row the tag is based on
+  for (const [k, re] of DECISIVE) {
+    const hit = lastRow(re);
+    if (hit) { key = k; row = hit; break; }
+  }
+  if (row && !new RegExp(DECISIVE.find(d => d[0] === key)[1]).test(current)) {
+    reasons.push(`CivilView's current status still reads "${current}", but the history has ${row.status} on ${row.date}.`);
   }
 
-  const buyBack = key === 'BUYBACK' ? [...history].reverse().find(h => /buy\s*-?\s*back/i.test(h.status)) : null;
-  const bk = key === 'BANKRUPTCY' ? [...history].reverse().find(h => /bankrupt/i.test(h.status)) : null;
+  const vacate = (docketActions || []).find(a => VACATE_RE.test(String((a && a.docketText) || '')));
+  // Rule of thumb from the team: a defendant adjournment followed by a motion to
+  // vacate on the court docket means the case was dismissed. A buy back, sale or
+  // settlement already decided the case, so those keep their tag.
+  const hadDefAdj = history.some(h => /defendant adjourn/i.test(h.status));
+  if (!row && vacate && hadDefAdj) {
+    if (key !== 'DISMISSED') reasons.push(`CivilView says ${current || 'off list'}; a defendant adjournment plus a motion to vacate on the docket means it was likely dismissed.`);
+    key = 'DISMISSED';
+  }
+  if (!row && key === 'BANKRUPTCY') row = lastRow(/bankrupt/i) || null;
+  if (!row && current) row = [...history].reverse().find(h => h.status === current && (!rec.currentStatusDate || h.date === rec.currentStatusDate)) || null;
+
   const meta = OUTCOMES[key];
-  // The date the outcome happened: the buy back / bankruptcy row itself when there
-  // is one (later adjournment rows can follow it), else the Current Status date.
-  const date = (buyBack && buyBack.date) || (bk && bk.date) || rec.currentStatusDate
-    || (history.length ? history[history.length - 1].date : '') || '';
+  const amount = row && row.amount && !/^\$?0(\.00)?$/.test(row.amount.replace(/,/g, '')) ? row.amount : '';
   return {
     key,
     label: meta.label,
     tone: meta.tone,
     rank: meta.rank,
     advice: meta.advice,
-    date,
+    // The date the outcome happened: the deciding row itself, else the Current Status date.
+    date: (row && row.date) || rec.currentStatusDate || (history.length ? history[history.length - 1].date : '') || '',
+    amount,
+    party: (row && row.name) || '',
+    basis: row ? { status: row.status, date: row.date } : null,
     status: current || '',
     statusDate: rec.currentStatusDate || '',
     vacate: vacate ? { date: vacate.filedDate || vacate.entryDate || '', text: String(vacate.docketText).slice(0, 200) } : null,
-    buyBackAmount: buyBack ? buyBack.amount || '' : '',
-    filedBy: (bk && bk.name) || (buyBack && buyBack.name) || '',
+    // Older field names, still read by the Camden Log.
+    buyBackAmount: key === 'BUYBACK' ? amount : '',
+    filedBy: (row && row.name) || '',
     notes: reasons
   };
 }

@@ -579,6 +579,7 @@
         .sp-table td { border-bottom: 1px solid var(--border); padding: 7px 8px 7px 0; vertical-align: top; }
         .sp-table tr.sp-current td { font-weight: 700; background: var(--brand-gold-tint); }
         .sp-note { font-size: 0.75rem; color: var(--muted); margin: 10px 0 0; line-height: 1.45; }
+        .sp-why { margin: -4px 0 14px; padding: 8px 10px; border-radius: 8px; background: var(--bg); color: var(--ink-2); }
         @media (max-width: 560px) { .sp-fact { grid-template-columns: 1fr; gap: 0; } }
         .sheriff-flag-date { font-weight: 500; opacity: 0.75; margin-left: 2px; }
         .sheriff-dot {
@@ -2920,9 +2921,18 @@
             const fact = (label, value) => value ? `<div class="sp-fact"><span>${label}</span><b>${escHtml(value)}</b></div>` : '';
             const money = v => v ? '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : '';
             const hist = r.statusHistory || [];
-            // The row CivilView names as Current Status (the last row can be a stale adjournment).
+            // The row the tag is based on (a Settled / Purchased / Buy Back row can beat
+            // CivilView's Current Status line, which is often left on a later date).
+            const basis = o.basis || { status: o.status, date: o.statusDate };
             let currentIdx = -1;
-            hist.forEach((h, i) => { if (h.status === o.status && (!o.statusDate || h.date === o.statusDate)) currentIdx = i; });
+            hist.forEach((h, i) => { if (h.status === basis.status && (!basis.date || h.date === basis.date)) currentIdx = i; });
+            const when = [o.date, o.amount && 'for ' + o.amount].filter(Boolean).join(' ');
+            const eventFacts = {
+                BUYBACK: fact('Sold to plaintiff', when) + fact('Bought by', o.party),
+                PURCHASED: fact('Sold at sheriff sale', when) + fact('Bought by', o.party),
+                SETTLED: fact('Settled', when) + fact('Reported by', o.party),
+                BANKRUPTCY: fact('Bankruptcy filed', [o.date, o.party && 'by ' + o.party].filter(Boolean).join(' '))
+            }[o.key] || '';
             const rows = hist.map((h, i) => `<tr${i === currentIdx ? ' class="sp-current"' : ''}>
                     <td>${escHtml(h.date)}</td><td>${escHtml(h.status)}</td>
                     <td>${h.amount && h.amount !== '$0.00' ? escHtml(h.amount) : ''}</td><td>${escHtml(h.name)}</td></tr>`).join('');
@@ -2933,10 +2943,9 @@
                     <h3 id="sheriffPanelTitle">${escHtml(r.address || r.street || 'Sheriff sale')}</h3>
                 </div>
                 ${o.advice ? `<p class="sp-advice">${escHtml(o.advice)}</p>` : ''}
+                ${(o.notes || []).map(n => `<p class="sp-note sp-why">${escHtml(n)}</p>`).join('')}
                 <div class="sp-facts">
-                    ${o.key === 'BUYBACK' ? fact('Sold to plaintiff', [o.date, o.buyBackAmount && 'for ' + o.buyBackAmount].filter(Boolean).join(' ')) : ''}
-                    ${o.key === 'BUYBACK' ? fact('Bought by', o.filedBy) : ''}
-                    ${o.key === 'BANKRUPTCY' ? fact('Bankruptcy filed', [o.date, o.filedBy && 'by ' + o.filedBy].filter(Boolean).join(' ')) : ''}
+                    ${eventFacts}
                     ${fact('CivilView status', [o.status, o.statusDate].filter(Boolean).join(' · '))}
                     ${o.vacate ? fact('Docket', [o.vacate.date, o.vacate.text].filter(Boolean).join(' · ')) : ''}
                     ${fact('Sheriff #', r.sheriffNumber)}
@@ -2948,7 +2957,7 @@
                 </div>
                 <h4>Status history</h4>
                 ${rows ? `<div class="sp-table-wrap"><table class="sp-table"><thead><tr><th>Date</th><th>Status</th><th>Amount</th><th>Name</th></tr></thead><tbody>${rows}</tbody></table></div>
-                <p class="sp-note">Adjournment dates are the sale date it moved to, so a later adjournment can sort below a cancellation or bankruptcy. The highlighted row is CivilView's current status.</p>`
+                <p class="sp-note">Adjournment and Scheduled dates are sale dates that were booked, so they can sort below a settlement, sale or cancellation that came first. The highlighted row is the one this tag is based on.</p>`
                 : '<p class="sp-note">No history saved yet.</p>'}
                 ${checked ? `<p class="sp-note">From CivilView, last checked ${escHtml(checked)}.</p>` : ''}`;
             const panel = document.getElementById('sheriffPanel');
