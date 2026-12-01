@@ -201,6 +201,8 @@ table.board { border-collapse: separate; border-spacing: 0; width: 100%; font-si
 .board tbody tr { cursor: pointer; }
 .board tbody tr:hover td { background: var(--row-hover); }
 .board tbody tr.open td { background: var(--accent-soft); }
+/* The sticky Address cell needs a solid fill, or scrolled columns show through it. */
+.board tbody tr.open td.addr { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface); }
 .board td.addr { font-weight: 600; max-width: 300px; overflow: hidden; text-overflow: ellipsis; position: sticky; left: 0; background: var(--surface); z-index: 1; }
 .board th.addr { position: sticky; left: 0; z-index: 3; }
 .board td.trunc { max-width: 220px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
@@ -424,6 +426,17 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .flag-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 13px; }
 .flag-banner.back { background: rgba(198,40,40,0.08); border: 1px solid rgba(198,40,40,0.35); }
 .flag-banner.first { background: rgba(217,138,0,0.10); border: 1px solid rgba(217,138,0,0.4); }
+/* Street View photo: on address hover, and across the top of the panel */
+.pop.peek.photo { padding: 6px; max-width: none; }
+.peek-photo { display: block; width: 320px; height: 176px; object-fit: cover; border-radius: 6px; background: var(--surface-2); }
+.peek-cap { font-size: 12px; color: var(--ink-2); margin: 5px 2px 1px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.peek-nophoto { width: 320px; height: 176px; display: flex; align-items: center; justify-content: center; color: var(--ink-3); font-size: 12.5px; background: var(--surface-2); border-radius: 6px; }
+.photo-banner { position: relative; margin: -14px -18px 14px; height: 210px; background: var(--surface-2); overflow: hidden; }
+.photo-banner img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-banner .nophoto-msg { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; color: var(--ink-3); font-size: 13px; }
+.photo-banner.nophoto img { display: none; }
+.photo-banner.nophoto .nophoto-msg { display: flex; }
+.photo-banner .btn { position: absolute; right: 10px; bottom: 10px; background: var(--surface); box-shadow: 0 2px 8px rgba(0,0,0,0.2); }
 .tab-sep { width: 1px; background: var(--hairline); margin: 8px 6px; flex: 0 0 auto; }
 .tab.visit .count { background: var(--accent-soft); color: var(--accent-ink); }
 .btn.visited { background: var(--good-soft); color: var(--good); border-color: transparent; }
@@ -750,7 +763,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   // ---------- table ----------
   const sortDate = v => { const t = Date.parse(v); return isNaN(t) ? null : t; };
   const BUILTINS = {
-    address: { label: "Address", cls: "addr", get: p => p.address, html: p => esc(p.address) + '<span class="open-hint">Open ›</span>' },
+    address: { label: "Address", cls: "addr", get: p => p.address, html: p => '<span class="addr-text">' + esc(p.address) + '</span><span class="open-hint">Open ›</span>' },
     time: { label: "Stage", cls: "trunc", get: p => p.timeSensitivity, html: p => esc(p.timeSensitivity) || addHint(), edit: { kind: "text", field: "timeSensitivity" } },
     goback: { label: "Follow-up", get: p => p.goBack ? (p.goBack.due || "9999-12-31") : null, html: p => flagCell(p), edit: { kind: "goback" } },
     latest: { label: "Latest note", cls: "note", get: p => { const c = recentComments(p)[0]; return c ? c.at : null; }, html: p => latestNoteCell(p), edit: { kind: "note" } },
@@ -764,7 +777,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     profit: { label: "Profit", cls: "r num", get: p => calc(p).profit, html: p => { const v = calc(p).profit; return v == null ? "" : '<span class="' + (v < 0 ? "money-neg" : "money-pos") + '">' + money(v) + "</span>"; } },
     acq: { label: "Acq. cost", cls: "r num", get: p => calc(p).acq, html: p => money(calc(p).acq) },
     stage: { label: "Table", get: p => data.stages.findIndex(s => s.id === p.stage), html: p => '<span class="stage-pill" style="background:' + stageColor(p.stage) + '">' + esc(stageName(p.stage)) + "</span>", edit: { kind: "stage" } },
-    lien: { label: "Lien", get: p => p.lienType, html: p => esc(p.lienType) || addHint(), edit: { kind: "text", field: "lienType", list: "lienTypes" } },
+    lien: { label: "Lien", get: p => p.lienType, html: p => (p.court && p.court.plaintiffType ? '<span title="From the Camden Pipeline case">' + esc(p.lienType) + "</span>" : (esc(p.lienType) || addHint())), edit: { kind: "text", field: "lienType", list: "lienTypes" } },
     court: { label: "Docket", get: p => p.court ? sortDate(p.court.latestActionDate) : null, html: p => courtCell(p), edit: { kind: "text", field: "docket" } },
     logged: { label: "Logged", get: p => sortDate(p.loggedAt || p.createdAt), html: p => stamp(p.loggedBy, p.loggedAt) },
     signoff: { label: "Sign-off", get: p => p.signedOffAt ? sortDate(p.signedOffAt) : 0, html: p => p.signedOffAt ? stamp(p.signedOffBy, p.signedOffAt) : (canSign() ? '<button class="btn small good" data-signoff="' + p.id + '">Sign off</button>' : '<span class="pending">Pending</span>') },
@@ -897,6 +910,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     el.style.top = (below + el.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - el.offsetHeight - 4) : below) + "px";
     anchor.classList.add("editing");
     pop = { el, td: anchor };
+  }
+  function photoUrl(p, size) {
+    return "/api/streetview?token=" + encodeURIComponent(siteAuth.get()) + "&size=" + (size || "400x220") + "&location=" + encodeURIComponent(p.address);
   }
   function addHint() { return '<span class="add-hint">+</span>'; }
   function people(list) {
@@ -1150,7 +1166,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     opts = opts || {};
     return '<div class="field' + (opts.wide ? " wide" : "") + '"><label for="f_' + key + '">' + esc(label) + "</label>" +
       (opts.area ? '<textarea id="f_' + key + '" data-field="' + key + '" rows="2">' + esc(p[key]) + "</textarea>"
-                 : '<input id="f_' + key + '" data-field="' + key + '" value="' + esc(p[key]) + '"' + (opts.list ? ' list="' + opts.list + '"' : "") + ' placeholder="' + esc(opts.ph || "") + '">') +
+                 : '<input id="f_' + key + '" data-field="' + key + '" value="' + esc(p[key]) + '"' + (opts.list ? ' list="' + opts.list + '"' : "") + (opts.readonly ? " readonly" : "") + ' placeholder="' + esc(opts.ph || "") + '">') +
       (opts.hint ? '<div class="hint">' + opts.hint + "</div>" : "") + "</div>";
   }
 
@@ -1232,6 +1248,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       '<div class="drawer-head"><input class="addr-input" data-field="address" value="' + esc(p.address) + '" aria-label="Address">' +
         '<button class="icon-btn" id="drawerClose" aria-label="Close">×</button></div>' +
       '<div class="drawer-body">' +
+        '<div class="photo-banner"><img src="' + esc(photoUrl(p, "640x260")) + '" alt="Street View of ' + esc(p.address) + '" onerror="this.parentNode.classList.add(\'nophoto\')">' +
+          '<span class="nophoto-msg">No Street View photo for this address</span>' +
+          (p.court && p.court.instrumentNumber ? cardLink(p.court.instrumentNumber) : "") + "</div>" +
         '<div class="meta-row">' +
           '<label>Table <select data-stage-select="' + p.id + '">' + data.stages.map(s2 => '<option value="' + s2.id + '"' + (s2.id === p.stage ? " selected" : "") + ">" + esc(s2.name) + "</option>").join("") + "</select></label>" +
           (p.oneDriveLink ? '<a href="' + esc(p.oneDriveLink) + '" target="_blank" rel="noopener" class="linkish">Open OneDrive folder ↗</a>' : "") +
@@ -1273,7 +1292,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
         '<div class="section"><h3>Details</h3><div class="grid two">' +
           textField(p, "timeSensitivity", "Stage", { wide: true, ph: "Writ 11/20, final judgment, no update since May…" }) +
-          textField(p, "lienType", "Tax or mortgage?", { list: "lienTypes" }) +
+          textField(p, "lienType", "Tax or mortgage?", p.court && p.court.plaintiffType ? { readonly: true, hint: "From the Camden Pipeline case" } : { list: "lienTypes" }) +
           textField(p, "docket", "Docket #", { ph: "e.g. F-012345-26" }) +
           textField(p, "sheriffSaleDate", "Sheriff sale date", { ph: "1/6/2027 or none yet", hint: sheriffNote(p) }) +
           numField(p, "upsetPrice", "Upset price") +
@@ -1370,6 +1389,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
     if (edit.kind === "checkbox") { saveCell(p.id, edit, !cur); return; }
     if (edit.kind === "goback") { openFlagPopAt(td, p); return; }
+    if (col.key === "lien" && p.court && p.court.plaintiffType) { toast("Lien comes from the Camden Pipeline case for this property"); return; }
 
     const el = document.createElement("div");
     el.className = "pop";
@@ -1699,11 +1719,23 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     const p = tr && prop(tr.dataset.id);
     if (!p || pop) return;
     const isDocket = icon.classList.contains("docket-cell");
+    const isPhoto = icon.classList.contains("addr-text");
     const list = recentComments(p);
-    if (!isDocket && !list.length) return;
+    if (!isDocket && !isPhoto && !list.length) return;
     hidePeek();
     const el = document.createElement("div");
     el.className = "pop peek";
+    if (isPhoto) {
+      el.className = "pop peek photo";
+      el.innerHTML = '<img class="peek-photo" src="' + esc(photoUrl(p, "400x220")) + '" alt="">' + '<div class="peek-cap">' + esc(p.address) + "</div>";
+      el.querySelector("img").onerror = function () { this.outerHTML = '<div class="peek-nophoto">No Street View photo</div>'; };
+      document.body.appendChild(el);
+      const r = icon.getBoundingClientRect();
+      el.style.left = Math.min(r.right + 12, window.innerWidth - el.offsetWidth - 8) + "px";
+      el.style.top = Math.max(8, Math.min(r.top - 60, window.innerHeight - el.offsetHeight - 8)) + "px";
+      peekEl = el;
+      return;
+    }
     if (isDocket) {
       const c = p.court;
       el.style.maxWidth = "460px";
@@ -1724,13 +1756,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   function wirePeek() {
     const wrap = $("tableWrap");
     wrap.addEventListener("mouseover", e => {
-      const icon = e.target.closest(".ccount, .docket-cell");
+      const icon = e.target.closest(".ccount, .docket-cell, .addr-text");
       if (!icon) return;
       clearTimeout(peekTimer);
       peekTimer = setTimeout(() => showPeek(icon), 350);
     });
     wrap.addEventListener("mouseout", e => {
-      const icon = e.target.closest(".ccount, .docket-cell");
+      const icon = e.target.closest(".ccount, .docket-cell, .addr-text");
       if (icon && !(e.relatedTarget && icon.contains(e.relatedTarget))) hidePeek();
     });
     wrap.addEventListener("scroll", hidePeek);

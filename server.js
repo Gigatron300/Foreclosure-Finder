@@ -2104,12 +2104,14 @@ async function syncCamdenLogSheriffSales() {
 
 // Fills a blank Lien from the linked Camden Pipeline case (Mortgage / Tax / Government).
 // A Lien someone typed is never overwritten. Only writes when something changes.
+// The linked Camden Pipeline case decides Lien (Mortgage / Tax / Government), so a
+// wrong value typed in Excel gets corrected. Unlinked properties keep their own.
 async function syncCamdenLogLienTypes() {
   const match = await camdenCourtMatcher();
   const lienFor = p => {
-    if (String(p.lienType || '').trim()) return null;
     const c = match(p);
-    return c ? LIEN_TYPE_FROM_PLAINTIFF[String(c.plaintiffType || '').toUpperCase()] || null : null;
+    const want = c ? LIEN_TYPE_FROM_PLAINTIFF[String(c.plaintiffType || '').toUpperCase()] || null : null;
+    return want && String(p.lienType || '').trim() !== want ? want : null;
   };
   if (!Object.values((await camdenLogStore.read()).properties).some(lienFor)) return 0;
   return camdenLogStore.update(data => {
@@ -2117,8 +2119,11 @@ async function syncCamdenLogLienTypes() {
     for (const p of Object.values(data.properties)) {
       const lien = lienFor(p);
       if (!lien) continue;
+      const was = String(p.lienType || '').trim();
       p.lienType = lien;
-      addCamdenLogHistory(p, 'Camden Pipeline', `Lien set to ${lien} from the court case`);
+      addCamdenLogHistory(p, 'Camden Pipeline', was
+        ? `Lien changed from ${was} to ${lien} (from the Camden Pipeline case)`
+        : `Lien set to ${lien} from the court case`);
       p.updatedAt = new Date().toISOString();
       n++;
     }
