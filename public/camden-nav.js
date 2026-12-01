@@ -140,11 +140,12 @@
         if (!a) return;
         e.preventDefault();
         e.stopPropagation();
-        var w = window.open(SEARCH, '_blank');
-        if (!w) { window.open(a.href, '_blank', 'noopener'); return; }
-        try { w.opener = null; } catch (err) { /* already navigated */ }
-        setTimeout(function () {
-            try { w.location.href = a.href; } catch (err) { window.open(a.href, '_blank', 'noopener'); }
-        }, 3000);
+        // One named tab, reused by every click. Both steps target it by name so the
+        // detail page lands in the same tab that just opened the search page.
+        // (Clearing w.opener would stop this page from steering that tab.)
+        var href = a.href;
+        var w = window.open(SEARCH, 'civilview-camden');
+        if (!w) { window.location.href = href; return; } // popup blocked: use this tab
+        setTimeout(function () { window.open(href, 'civilview-camden'); }, 3000);
     }, true);
 })();
