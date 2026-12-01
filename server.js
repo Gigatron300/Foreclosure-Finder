@@ -19,7 +19,7 @@ const { defendantKey, ownerDefendantKey } = require('./scrapers/defendant-key');
 const camdenCoords = require('./scrapers/camden-coords');
 const recorderParcelKey = montcoRecorder.parcelKey;
 const readRecorderCache = () => montcoRecorder.readCache();
-const { parseCSVLine, parseCamdenCSV, enrichCamdenCases, scoreCamdenCase, classifyDefendant } = require('./scrapers/camden-enrichment');
+const { parseCSVLine, parseCamdenCSV, enrichCamdenCases, scoreCamdenCase, classifyDefendant, classifyCourtCaseType, classifyPlaintiff } = require('./scrapers/camden-enrichment');
 const { containsWholeWords, shouldSkipCourtSearchName } = require('./scrapers/search-skip-rules');
 const {
   CamdenLogStore, STAGES: CAMDEN_LOG_STAGES, STAGE_NAMES: CAMDEN_LOG_STAGE_NAMES,
@@ -2066,9 +2066,19 @@ function requireReviewer(req, res, next) {
   next();
 }
 
-async function camdenCourtMatcher() {
+// Camden cases with the same corrected case type the Pipeline cards show: the court
+// case type (e.g. a tax foreclosure) or the plaintiff (e.g. a tax lien fund) can
+// override the type in the clerk's file.
+async function readCamdenCasesForLog() {
   const data = await readJsonFileSafe(CAMDEN_DATA_FILE, null);
-  return buildCaseMatcher((data && data.cases) || []);
+  return ((data && data.cases) || []).map(c => {
+    const type = classifyCourtCaseType(c.courtCaseType) || classifyPlaintiff(c.primaryPlaintiff);
+    return type && type !== c.plaintiffType ? { ...c, plaintiffType: type } : c;
+  });
+}
+
+async function camdenCourtMatcher() {
+  return buildCaseMatcher(await readCamdenCasesForLog());
 }
 
 function withCourt(p, match) {
@@ -2188,8 +2198,7 @@ async function runCamdenCardCleanup() {
   //    Continue to Track, logged and signed off by the owner (GC), so they stay
   //    on Camden Track once TRACK follows the log.
   const owner = TRACKER_SIGNERS.includes('GC') ? 'GC' : (TRACKER_SIGNERS[0] || TRACKER_USERS[0]);
-  const pipeline = await readJsonFileSafe(CAMDEN_DATA_FILE, null);
-  const cases = (pipeline && pipeline.cases) || [];
+  const cases = await readCamdenCasesForLog();
   const annotations0 = await readAnnotations();
   const match0 = buildCaseMatcher(cases);
   const report = await camdenLogStore.update(data => {
@@ -2498,14 +2507,14 @@ function camdenDocketLabel(docket) {
 app.post('/api/camden/log/from-case', requireTracker, async (req, res) => {
   try {
     const inst = String(req.body?.instrumentNumber || '').trim();
-    const pipeline = await readJsonFileSafe(CAMDEN_DATA_FILE, null);
-    const c = ((pipeline && pipeline.cases) || []).find(x => String(x.instrumentNumber) === inst);
+    const pipelineCases = await readCamdenCasesForLog();
+    const c = pipelineCases.find(x => String(x.instrumentNumber) === inst);
     if (!c) return res.status(404).json({ error: 'That case is not in the Camden pipeline' });
     const address = String(req.body?.address || '').trim()
       || (c.propertyAddress ? `${c.propertyAddress}, ${c.town || ''}, NJ`.replace(', , ', ', ') : '');
     if (!address) return res.status(400).json({ error: 'This case has no property address yet' });
 
-    const match = buildCaseMatcher((pipeline && pipeline.cases) || []);
+    const match = buildCaseMatcher(pipelineCases);
     const now = new Date().toISOString();
     // "PASS" typed on a card: pass it in the log (same sign-off rule as the log).
     const passing = req.body?.stage === 'pass';
