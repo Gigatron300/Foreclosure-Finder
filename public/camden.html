@@ -2607,7 +2607,7 @@
                 if (selectedTags.length) {
                     const tagSet = new Set(selectedTags);
                     cases = cases.filter(c => {
-                        const tags = c.userTags || [];
+                        const tags = cardShownTags(c);
                         if (tagSet.has('__untagged__')) return tags.length === 0;
                         return selectedTags.every(t => tags.includes(t));
                     });
@@ -3476,17 +3476,31 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
                 alert('Error: ' + e.message);
             }
         }
+        // The tags a card shows: its own tags plus the grey ones from the Camden Log
+        // (c.log comes with the card data). Used by the Tag filter.
+        const LOG_TAG_FOR_STAGE = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK' };
+        function cardShownTags(c) {
+            let tags = (c.userTags || []).slice();
+            const hit = c.log;
+            if (!hit) return tags;
+            if (hit.visited) tags = tags.filter(t => t !== 'VISITED');
+            tags = tags.filter(t => t !== 'TRACK');
+            const out = [];
+            if (LOG_TAG_FOR_STAGE[hit.stage]) out.push(LOG_TAG_FOR_STAGE[hit.stage]);
+            if (hit.visited) out.push('VISITED');
+            return out.concat(tags.filter(t => !out.includes(t)));
+        }
         function populateTagFilter(allCases) {
             const container = document.getElementById('tagFilterOptions');
             if (!container) return;
             const selected = new Set(getSelectedCheckboxValues('tagFilterOptions'));
             const tagCounts = new Map();
             for (const c of allCases) {
-                for (const tag of (c.userTags || [])) {
+                for (const tag of cardShownTags(c)) {
                     tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1);
                 }
             }
-            const untaggedCount = allCases.filter(c => !(c.userTags || []).length).length;
+            const untaggedCount = allCases.filter(c => !cardShownTags(c).length).length;
             const tags = [...tagCounts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
             if (!tags.length && !untaggedCount) {
                 container.innerHTML = '<div class="filter-dropdown-empty">No tags yet</div>';
