@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <script src="/theme.js"></script>
     <script src="/nav-access.js"></script>
+    <script src="/camden-nav.js"></script>
     <script src="/case-map.js"></script>
     <title>Camden County Pipeline | Blake Management</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2294,6 +2295,23 @@
         // /camden.html?case=<instrument #> (the Camden Log's "Open card" link) pins that
         // card to the top, even when the current filters would hide it.
         let camdenPinFromLog = false;
+        if (!TRACK_VIEW) {
+            CamdenNav.register('pipeline', payload => {
+                if (!payload.inst || !authToken) return false;
+                camdenPinnedCase = String(payload.inst).replace(/[^\w.\-]/g, '');
+                camdenPinFromLog = true;
+                camdenLogCardScrolled = false;
+                history.replaceState(null, '', '/camden.html?case=' + encodeURIComponent(camdenPinnedCase));
+                loadData(false);
+                return true;
+            });
+        }
+        document.addEventListener('click', e => {
+            const a = e.target.closest('[data-lognav]');
+            if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            e.preventDefault();
+            CamdenNav.open('log', { open: a.dataset.lognav }, a.href);
+        }, true);
         let camdenLogCardScrolled = false;
         (function () {
             const linked = new URLSearchParams(location.search).get('case');
@@ -3591,10 +3609,10 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         async function logCase(btn) {
             const inst = btn.dataset.logFor;
             const hit = logIndex && logIndex[inst];
-            if (hit) { window.open('/camden-log.html?open=' + encodeURIComponent(hit.id), '_blank'); return; }
+            if (hit) { CamdenNav.open('log', { open: hit.id }, '/camden-log.html?open=' + encodeURIComponent(hit.id)); return; }
             let who = null;
             try { who = JSON.parse(localStorage.getItem('camdenLogIdentity') || 'null'); } catch (e) {}
-            const viaLogPage = () => window.open('/camden-log.html?case=' + encodeURIComponent(inst) + '&address=' + encodeURIComponent(btn.dataset.addr || ''), '_blank');
+            const viaLogPage = () => CamdenNav.open('log', { case: inst, address: btn.dataset.addr || '' }, '/camden-log.html?case=' + encodeURIComponent(inst) + '&address=' + encodeURIComponent(btn.dataset.addr || ''));
             // Not picked a name on the log page yet: let the log page ask, then add it.
             if (!who || !who.user) { viaLogPage(); return; }
             btn.disabled = true;
@@ -3772,7 +3790,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             if (LOG_STATUS_PILL[hit.stage]) labels.push(LOG_STATUS_PILL[hit.stage]);
             if (hit.visited) labels.push('VISITED');
             const href = '/camden-log.html?open=' + encodeURIComponent(hit.id);
-            return labels.map(l => `<a class="tag-pill log-status" href="${href}" target="_blank" rel="noopener" title="Set in the Camden Log. Open it there to change">${l}</a>`).join('');
+            return labels.map(l => `<a class="tag-pill log-status" href="${href}" target="camden-log" data-lognav="${hit.id}" title="Set in the Camden Log. Open it there to change">${l}</a>`).join('');
         }
         function buildTagAreaHtml(instrumentNumber, tags) {
             // A VISITED from the log replaces a hand-typed one, so it shows once.

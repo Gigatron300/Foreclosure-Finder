@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <script src="/theme.js"></script>
 <script src="/nav-access.js"></script>
+<script src="/camden-nav.js"></script>
 <title>Camden County Log | Blake Management</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -436,7 +437,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .photo-banner .nophoto-msg { display: none; position: absolute; inset: 0; align-items: center; justify-content: center; color: var(--ink-3); font-size: 13px; }
 .photo-banner.nophoto img { display: none; }
 .photo-banner.nophoto .nophoto-msg { display: flex; }
-.photo-banner .btn { position: absolute; right: 10px; bottom: 10px; background: var(--surface); box-shadow: 0 2px 8px rgba(0,0,0,0.2); }
+.photo-banner .banner-actions { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; }
+.photo-banner .banner-actions .btn { background: var(--surface); box-shadow: 0 2px 8px rgba(0,0,0,0.2); }
 .tab-sep { width: 1px; background: var(--hairline); margin: 8px 6px; flex: 0 0 auto; }
 .tab.visit .count { background: var(--accent-soft); color: var(--accent-ink); }
 .btn.visited { background: var(--good-soft); color: var(--good); border-color: transparent; }
@@ -976,8 +978,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   function cardLink(inst, compact) {
     const href = "/camden.html?case=" + encodeURIComponent(inst);
     return compact
-      ? ' <a class="card-link" href="' + href + '" target="_blank" rel="noopener" data-nolink title="Open this card on the Camden Pipeline">↗</a>'
-      : '<a class="btn small" href="' + href + '" target="_blank" rel="noopener" style="text-decoration:none">Open card on Camden Pipeline ↗</a>';
+      ? ' <a class="card-link" href="' + href + '" target="camden-pipeline" data-nolink data-cardnav="' + esc(inst) + '" title="Open this card on the Camden Pipeline">↗</a>'
+      : '<a class="btn small" href="' + href + '" target="camden-pipeline" data-cardnav="' + esc(inst) + '" style="text-decoration:none">Open card on Camden Pipeline ↗</a>';
   }
   function docketHistoryHtml(p, limit) {
     const c = p.court;
@@ -1250,7 +1252,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       '<div class="drawer-body">' +
         '<div class="photo-banner"><img src="' + esc(photoUrl(p, "640x260")) + '" alt="Street View of ' + esc(p.address) + '" onerror="this.parentNode.classList.add(\'nophoto\')">' +
           '<span class="nophoto-msg">No Street View photo for this address</span>' +
-          (p.court && p.court.instrumentNumber ? cardLink(p.court.instrumentNumber) : "") + "</div>" +
+          '<div class="banner-actions"><a class="btn small" href="https://www.zillow.com/homes/' + encodeURIComponent(p.address) + '" target="_blank" rel="noopener" style="text-decoration:none">Zillow ↗</a>' +
+          (p.court && p.court.instrumentNumber ? cardLink(p.court.instrumentNumber) : "") + "</div></div>" +
         '<div class="meta-row">' +
           '<label>Table <select data-stage-select="' + p.id + '">' + data.stages.map(s2 => '<option value="' + s2.id + '"' + (s2.id === p.stage ? " selected" : "") + ">" + esc(s2.name) + "</option>").join("") + "</select></label>" +
           (p.oneDriveLink ? '<a href="' + esc(p.oneDriveLink) + '" target="_blank" rel="noopener" class="linkish">Open OneDrive folder ↗</a>' : "") +
@@ -2105,6 +2108,28 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     $("importGo").addEventListener("click", runImport);
     $("columnsBtn").addEventListener("click", openColumns);
     wireDrag();
+    // "Open card" reuses an open Camden Pipeline tab (camden-nav.js). Ctrl/Shift/middle
+    // click still opens a new tab as usual.
+    document.addEventListener("click", e => {
+      const a = e.target.closest("[data-cardnav]");
+      if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      e.preventDefault(); e.stopPropagation();
+      CamdenNav.open("pipeline", { inst: a.dataset.cardnav }, a.href);
+    }, true);
+    CamdenNav.register("log", payload => {
+      if (!data) return false;
+      if (payload.open) {
+        const show = () => { const p = prop(payload.open); if (p) { stage = p.stage; rememberStage(); renderAll(); openDrawer(p.id); } };
+        if (prop(payload.open)) show(); else load().then(show).catch(() => {});
+        return true;
+      }
+      if (payload.case) {
+        pendingCase = { instrumentNumber: payload.case, address: payload.address || "" };
+        if (me) addPendingCase(); else openWho();
+        return true;
+      }
+      return false;
+    });
     wireResize();
     wirePeek();
     document.addEventListener("click", e => { if (e.target.closest("#manualOrder")) { sort = null; renderTable(); } });
