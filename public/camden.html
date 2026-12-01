@@ -2337,6 +2337,11 @@
                 });
                 const data = await r.json();
                 camdenDataCache = data;
+                if (Array.isArray(data.cases)) {
+                    const seeded = {};
+                    for (const c of data.cases) if (c.log) seeded[c.instrumentNumber] = c.log;
+                    logIndex = seeded;
+                }
                 loadLogIndex();
                 return data;
             })();
@@ -2524,7 +2529,7 @@
 
                 // Camden Track works from the tracked cards only, so filter options and counts describe them.
                 const allCases = TRACK_VIEW
-                    ? (data.cases || []).filter(c => (c.userTags || []).includes('TRACK'))
+                    ? (data.cases || []).filter(c => (c.userTags || []).includes('TRACK') || (c.log && c.log.stage === 'track'))
                     : (data.cases || []);
                 let cases = allCases;
                 populateTagFilter(allCases);
@@ -3716,7 +3721,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         // tagged TRACK shows on Camden Track.
         // The log's Pursue / Under Contract / Pass shows as a locked pill (no ✕); clicking
         // it opens the property in the Camden Log, which is the only place to change it.
-        const LOG_STATUS_PILL = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS' };
+        const LOG_STATUS_PILL = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK' };
         function logStatusPillHtml(instrumentNumber) {
             const hit = logIndex && logIndex[instrumentNumber];
             if (!hit) return '';
@@ -3730,6 +3735,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             // A VISITED from the log replaces a hand-typed one, so it shows once.
             const hit = logIndex && logIndex[instrumentNumber];
             if (hit && hit.visited) tags = tags.filter(t => t !== 'VISITED');
+            if (hit) tags = tags.filter(t => t !== 'TRACK');   // TRACK follows the log for linked cards
             const pills = logStatusPillHtml(instrumentNumber) + tags.map(tag =>
                 `<span class="tag-pill">${tag}<button onclick="removeTag('${instrumentNumber}','${tag.replace(/'/g, "\\'")}')">✕</button></span>`
             ).join('');

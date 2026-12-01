@@ -1755,6 +1755,9 @@ app.post('/api/camden/tag', checkAuth, async (req, res) => {
     if (action !== 'remove' && ['PURSUE', 'PASS'].includes(String(tag).toUpperCase())) {
       return res.status(400).json({ error: 'Pursue and Pass are set in the Camden Log. Use "+ Log" on the card, then move it there.' });
     }
+    if (String(tag).toUpperCase() === 'TRACK' && await camdenLogPropertyLinked(instrumentNumber)) {
+      return res.status(400).json({ error: 'This property is in the Camden Log, so TRACK follows its table there (Continue to Track).' });
+    }
     const annotations = await readAnnotations();
     if (!annotations[instrumentNumber]) annotations[instrumentNumber] = {};
     // Migrate old single userTag to array
@@ -1945,8 +1948,11 @@ app.get('/api/camden', checkAuth, async (req, res) => {
     const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
     const data = JSON.parse(content);
     const annotations = await readAnnotations();
+    let logIndex = {};
+    try { logIndex = await camdenLogCaseIndex(); } catch (e) { console.warn('Camden Log index failed:', e.message); }
     let cases = (data.cases || []).map(c => {
       const scored = scoreCamdenCase(c);
+      const inLog = logIndex[c.instrumentNumber] || null;
       const ann = annotations[c.instrumentNumber] || {};
       // Migrate old single userTag to array
       let userTags = Array.isArray(ann.userTags) ? ann.userTags
@@ -1957,7 +1963,8 @@ app.get('/api/camden', checkAuth, async (req, res) => {
         userTags,
         userNotes: ann.userNotes ?? c.userNotes ?? '',
         courtDocs: ann.courtDocs || null,
-        scoreHistory: ann.scoreHistory ?? c.scoreHistory ?? []
+        scoreHistory: ann.scoreHistory ?? c.scoreHistory ?? [],
+        log: inLog
       };
     });
 
@@ -2158,28 +2165,81 @@ async function clearDocsPulledForLogged(property) {
   const c = (await camdenCourtMatcher())(property);
   if (!c || !c.instrumentNumber) return;
   const annotations = await readAnnotations();
-  if (dropCardTags(annotations, String(c.instrumentNumber), ['DOCS PULLED'])) await writeAnnotations(annotations);
+  if (dropCardTags(annotations, String(c.instrumentNumber), ['DOCS PULLED', 'TRACK'])) await writeAnnotations(annotations);
 }
 // One time: cards linked to the log lose their old PURSUE / PASS tags (the log's
 // pill replaces them) and DOCS PULLED (they're in the log now).
-let camdenCardCleanupDone = false;
-async function cleanCamdenCardTagsOnce() {
-  if (camdenCardCleanupDone) return;
+let camdenCardCleanupRun = null;
+function cleanCamdenCardTagsOnce() {
+  // One run at a time: the Pipeline page asks for cards and the log index together.
+  if (!camdenCardCleanupRun) camdenCardCleanupRun = runCamdenCardCleanup().catch(e => { camdenCardCleanupRun = null; throw e; });
+  return camdenCardCleanupRun;
+}
+async function runCamdenCardCleanup() {
+  const first = await camdenLogStore.read();
+  if (first.cardTagsCleanedV2) return;
+
+  // 1) Cards tagged TRACK on the Pipeline but not in the log join the log in
+  //    Continue to Track, logged and signed off by the owner (GC), so they stay
+  //    on Camden Track once TRACK follows the log.
+  const owner = TRACKER_SIGNERS.includes('GC') ? 'GC' : (TRACKER_SIGNERS[0] || TRACKER_USERS[0]);
+  const pipeline = await readJsonFileSafe(CAMDEN_DATA_FILE, null);
+  const cases = (pipeline && pipeline.cases) || [];
+  const annotations0 = await readAnnotations();
+  const match0 = buildCaseMatcher(cases);
+  const report = await camdenLogStore.update(data => {
+    const linked = new Set();
+    const streets = new Set();
+    for (const p of Object.values(data.properties)) {
+      const c = match0(p);
+      if (c) linked.add(String(c.instrumentNumber));
+      streets.add(camdenStreetKey(p.address));
+    }
+    const out = { added: [], skippedNoAddress: 0, skippedDuplicate: 0 };
+    const now = new Date().toISOString();
+    for (const c of cases) {
+      const inst = String(c.instrumentNumber || '');
+      const tags = cardTagsOf(annotations0[inst] || {});
+      if (!inst || !tags.includes('TRACK') || linked.has(inst)) continue;
+      if (!c.propertyAddress) { out.skippedNoAddress++; continue; }
+      const address = `${c.propertyAddress}, ${c.town || ''}, NJ`.replace(', , ', ', ');
+      const key = camdenStreetKey(address);
+      if (streets.has(key)) { out.skippedDuplicate++; continue; }
+      const p = blankProperty({
+        stage: 'track',
+        address,
+        docket: camdenDocketLabel(c.courtDocketNumber),
+        caseLink: inst,
+        lienType: LIEN_TYPE_FROM_PLAINTIFF[String(c.plaintiffType || '').toUpperCase()] || '',
+        loggedBy: owner, loggedAt: now,
+        signedOffBy: owner, signedOffAt: now
+      });
+      p.rank = nextBottomRank(data.properties);
+      addCamdenLogHistory(p, owner, 'Added to Continue to Track from Camden Track (it was tagged TRACK on the Pipeline)');
+      data.properties[p.id] = p;
+      linked.add(inst);
+      streets.add(key);
+      out.added.push(address);
+    }
+    return out;
+  });
+  console.log(`Camden Log: added ${report.added.length} TRACK cards to Continue to Track` +
+    (report.skippedNoAddress ? `, skipped ${report.skippedNoAddress} with no address` : '') +
+    (report.skippedDuplicate ? `, skipped ${report.skippedDuplicate} already in the log by address` : ''));
+
+  // 2) Linked cards: the log decides PURSUE / PASS / TRACK, and DOCS PULLED goes.
   const data = await camdenLogStore.read();
-  if (data.cardTagsCleaned) { camdenCardCleanupDone = true; return; }
   const match = await camdenCourtMatcher();
   const annotations = await readAnnotations();
   let changed = 0;
   for (const p of Object.values(data.properties)) {
     const c = match(p);
     if (!c || !c.instrumentNumber) continue;
-    const drop = ['DOCS PULLED', ...LOG_ONLY_TAGS];
-    if (dropCardTags(annotations, String(c.instrumentNumber), drop)) changed++;
+    if (dropCardTags(annotations, String(c.instrumentNumber), ['DOCS PULLED', 'TRACK', ...LOG_ONLY_TAGS])) changed++;
   }
   if (changed) await writeAnnotations(annotations);
-  await camdenLogStore.update(d => { d.cardTagsCleaned = new Date().toISOString(); });
-  camdenCardCleanupDone = true;
-  console.log(`Camden Log: cleaned PURSUE / PASS / DOCS PULLED tags on ${changed} linked cards`);
+  await camdenLogStore.update(d => { d.cardTagsCleanedV2 = new Date().toISOString(); });
+  console.log(`Camden Log: cleaned PURSUE / PASS / TRACK / DOCS PULLED tags on ${changed} linked cards`);
 }
 
 app.post('/api/camden/log/identify', (req, res) => {
@@ -2399,17 +2459,22 @@ app.put('/api/camden/log/columns', requireTracker, requireReviewer, async (req, 
 
 // Which Camden pipeline cases are already in the log: { instrumentNumber: { id, stage } }.
 // The Camden Pipeline cards use it to show "In Log" instead of "+ Log".
+// { instrumentNumber: { id, stage, visited } } for every case linked to the log.
+async function camdenLogCaseIndex() {
+  const data = await camdenLogStore.read();
+  const match = await camdenCourtMatcher();
+  const index = {};
+  for (const p of Object.values(data.properties)) {
+    const c = match(p);
+    if (c && !index[c.instrumentNumber]) index[c.instrumentNumber] = { id: p.id, stage: p.stage, visited: (p.visits || []).length > 0 };
+  }
+  return index;
+}
+
 app.get('/api/camden/log/case-index', async (req, res) => {
   try {
     try { await cleanCamdenCardTagsOnce(); } catch (e) { console.warn('Camden card tag cleanup failed:', e.message); }
-    const data = await camdenLogStore.read();
-    const match = await camdenCourtMatcher();
-    const index = {};
-    for (const p of Object.values(data.properties)) {
-      const c = match(p);
-      if (c && !index[c.instrumentNumber]) index[c.instrumentNumber] = { id: p.id, stage: p.stage, visited: (p.visits || []).length > 0 };
-    }
-    res.json({ index });
+    res.json({ index: await camdenLogCaseIndex() });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
