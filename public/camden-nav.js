@@ -3,8 +3,9 @@
 // "Open card" (log -> Pipeline) and "In Log" (Pipeline -> log) first ask any open
 // tab of the other page, over a BroadcastChannel, to show the property itself. If
 // one answers, no new tab opens: that tab pins the card / opens the property, and
-// its title gets a "● " until it's looked at. Browsers only let a page bring forward
-// a tab it opened itself, so a tab opened by hand gets a short notice here instead.
+// its title gets a "● " until it's looked at. Browsers only let a tab switch to a
+// tab it's connected to (one it opened, or the one that opened it), so a tab opened
+// by hand gets a short notice here instead.
 // If no tab answers, one named tab is opened and reused from then on.
 (function () {
     var ch = typeof BroadcastChannel === 'function' ? new BroadcastChannel('camden-nav') : null;
@@ -47,6 +48,30 @@
         };
     }
 
+    // A tab may switch to another tab it's connected to: one it opened, or the one
+    // that opened it. Unconnected tabs (both opened by hand) can't, by browser rule.
+    function connected(target) {
+        var name = 'camden-' + target;
+        var ref = refs[target];
+        if (ref && !ref.closed) return true;
+        try { if (window.opener && !window.opener.closed && window.opener.name === name) return true; } catch (e) {}
+        try { return sessionStorage.getItem('camdenNavOpened-' + target) === '1'; } catch (e) { return false; }
+    }
+    // Brings the named tab forward without reloading it. If the browser can't find
+    // it after all, the blank tab it made is closed again and we report failure.
+    function bringForward(target) {
+        var name = 'camden-' + target;
+        var w = null;
+        try { w = window.open('', name); } catch (e) { w = null; }
+        if (!w || w === window) return false;
+        var blank = false;
+        try { blank = w.location.href === 'about:blank'; } catch (e) { blank = false; }
+        if (blank) { try { w.close(); } catch (e) {} return false; }
+        try { w.focus(); } catch (e) {}
+        refs[target] = w;
+        return true;
+    }
+
     window.CamdenNav = {
         // This page answers requests for `target` ('pipeline' or 'log'); fn returns
         // false when it can't show the property (e.g. not signed in yet).
@@ -66,12 +91,12 @@
             setTimeout(function () {
                 ch.removeEventListener('message', onMsg);
                 if (answered) {
-                    var ref = refs[target];
-                    if (ref && !ref.closed) { try { ref.focus(); return; } catch (e) {} }
-                    notice('Shown in your open ' + LABEL[target] + ' tab');
+                    if (connected(target) && bringForward(target)) return;
+                    notice('Shown in your open ' + LABEL[target] + ' tab — click over to it');
                     return;
                 }
                 refs[target] = window.open(url, name);
+                try { sessionStorage.setItem('camdenNavOpened-' + target, '1'); } catch (e) {}
             }, 250);
         }
     };
