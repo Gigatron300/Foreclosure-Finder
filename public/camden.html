@@ -1157,6 +1157,18 @@
                 </div>
 
                 <div class="filter-dropdown-group">
+                    <label class="filter-dropdown-label" for="sheriffFilterButton">Sheriff Sale</label>
+                    <button type="button" id="sheriffFilterButton" class="filter-dropdown-button" onclick="toggleFilterDropdown('sheriffFilterDropdown', event)">All Sheriff Sale</button>
+                    <div id="sheriffFilterDropdown" class="filter-dropdown-panel">
+                        <div class="filter-dropdown-actions">
+                            <button type="button" class="filter-dropdown-action" onclick="setAllMultiFilterOptions('sheriffFilterOptions', true, 'sheriffFilterButton', 'All Sheriff Sale', SHERIFF_FILTER_LABELS)">Select All</button>
+                            <button type="button" class="filter-dropdown-action" onclick="setAllMultiFilterOptions('sheriffFilterOptions', false, 'sheriffFilterButton', 'All Sheriff Sale', SHERIFF_FILTER_LABELS)">Clear</button>
+                        </div>
+                        <div id="sheriffFilterOptions" class="filter-dropdown-options"></div>
+                    </div>
+                </div>
+
+                <div class="filter-dropdown-group">
                     <label class="filter-dropdown-label" for="unitsFilterButton">Units</label>
                     <button type="button" id="unitsFilterButton" class="filter-dropdown-button" onclick="toggleFilterDropdown('unitsFilterDropdown', event)">All Units</button>
                     <div id="unitsFilterDropdown" class="filter-dropdown-panel">
@@ -1326,6 +1338,18 @@
             MORTGAGE: 'Mortgage Only',
             TAX_LIEN: 'Tax Lien Only',
             GOVERNMENT: 'Government Only'
+        };
+        // Sheriff Sale filter: on the open list, or the outcome once it left (see sheriffOutcomeBadge).
+        const SHERIFF_FILTER_LABELS = {
+            ON: 'On Sheriff Sale',
+            BUYBACK: 'Plaintiff Owned',
+            BANKRUPTCY: 'Bankruptcy',
+            CANCELLED: 'Sale cancelled',
+            OFF_LIST: 'Off sale list',
+            PURCHASED: 'Sold to 3rd party',
+            SETTLED: 'Settled',
+            DISMISSED: 'Dismissed / vacated',
+            NONE: 'Never on sheriff sale'
         };
         const COURT_STATUS_LABELS = {
             OPEN: 'Open Cases Only',
@@ -2571,6 +2595,7 @@
             const selectedTypes = getSelectedCheckboxValues('typeFilterOptions');
             const selectedTowns = getSelectedTownValues();
             const selectedCourtStatuses = getSelectedCheckboxValues('courtStatusFilterOptions');
+            const selectedSheriff = getSelectedCheckboxValues('sheriffFilterOptions');
             const selectedUnits = getSelectedCheckboxValues('unitsFilterOptions');
             const searchTerms = getCaseSearchTerms();
 
@@ -2620,6 +2645,15 @@
                     });
                 }
 
+                const [sheriffKeys, sheriffOutcomes] = await Promise.all([getCamdenSheriffAddressKeys(), getCamdenSheriffOutcomes()]);
+                const sheriffKind = c => getCaseSheriffKeys(c).some(k => sheriffKeys.has(k)) ? 'ON'
+                    : ((sheriffOutcomes[String(c.instrumentNumber)] || {}).outcome || {}).key || 'NONE';
+                populateSheriffFilter(allCases, sheriffKind, selectedSheriff);
+                if (selectedSheriff.length) {
+                    const sheriffSet = new Set(selectedSheriff);
+                    cases = cases.filter(c => sheriffSet.has(sheriffKind(c)));
+                }
+
                 if (selectedUnits.length) {
                     const unitSet = new Set(selectedUnits);
                     cases = cases.filter(c => {
@@ -2667,7 +2701,6 @@
                     if (!key) continue;
                     addressCounts.set(key, (addressCounts.get(key) || 0) + 1);
                 }
-                const [sheriffKeys, sheriffOutcomes] = await Promise.all([getCamdenSheriffAddressKeys(), getCamdenSheriffOutcomes()]);
                 camdenRenderContext = {
                     addressCounts,
                     sheriffKeys,
@@ -2811,13 +2844,30 @@
 
         // Sales that left the open list, keyed by case instrument number:
         // { outcome: { key, label, tone, advice, status, ... }, sheriffNumber, salesDate, detailUrl, statusHistory }
+        let camdenSheriffOutcomesAt = 0;
         function getCamdenSheriffOutcomes() {
-            if (camdenSheriffOutcomesPromise) return camdenSheriffOutcomesPromise;
+            // Re-read every 5 minutes: outcome batches land through the day after a deploy.
+            if (camdenSheriffOutcomesPromise && Date.now() - camdenSheriffOutcomesAt < 5 * 60 * 1000) return camdenSheriffOutcomesPromise;
+            camdenSheriffOutcomesAt = Date.now();
             camdenSheriffOutcomesPromise = fetch('/api/camden/sheriff-outcomes', { headers: { 'X-Auth-Token': authToken } })
                 .then(r => r.ok ? r.json() : {})
                 .then(d => d.byInstrument || {})
                 .catch(e => { console.warn('Unable to load sheriff outcomes:', e.message); return {}; });
             return camdenSheriffOutcomesPromise;
+        }
+
+        // Options with counts; only outcomes that occur are listed, in SHERIFF_FILTER_LABELS order.
+        function populateSheriffFilter(cases, kindOf, selected) {
+            const container = document.getElementById('sheriffFilterOptions');
+            if (!container) return;
+            const counts = {};
+            for (const c of cases) { const k = kindOf(c); counts[k] = (counts[k] || 0) + 1; }
+            const chosen = new Set(selected);
+            container.innerHTML = Object.keys(SHERIFF_FILTER_LABELS)
+                .filter(k => counts[k] || chosen.has(k))
+                .map(k => `<label class="filter-dropdown-option"><input type="checkbox" value="${k}" ${chosen.has(k) ? 'checked' : ''} onchange="handleMultiFilterChange('sheriffFilterOptions', 'sheriffFilterButton', 'All Sheriff Sale', SHERIFF_FILTER_LABELS)"> <span>${SHERIFF_FILTER_LABELS[k]} (${counts[k] || 0})</span></label>`)
+                .join('');
+            updateMultiFilterButtonText('sheriffFilterButton', selected, 'All Sheriff Sale', SHERIFF_FILTER_LABELS);
         }
 
         function sheriffOutcomeBadge(r) {
