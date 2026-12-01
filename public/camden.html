@@ -710,6 +710,17 @@
         .docs-pick { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); cursor: pointer; font-weight: 600; }
         .docs-pick input { margin: 0; cursor: pointer; accent-color: var(--brand-gold); }
         .docs-marker { color: var(--success); font-weight: 600; white-space: nowrap; }
+        .pass-modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.35); z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 16px; }
+        .pass-modal-bg[hidden] { display: none; }
+        .pass-modal { background: var(--surface, #fff); color: var(--ink); border-radius: 12px; box-shadow: 0 18px 48px rgba(0,0,0,0.25); width: min(460px, 100%); padding: 20px 22px; }
+        .pass-modal h3 { margin: 0 0 4px; font-size: 1.1rem; }
+        .pass-modal-addr { margin: 0 0 12px; color: var(--ink-2); font-size: 0.85rem; }
+        .pass-modal-label { display: block; font-size: 0.75rem; font-weight: 600; color: var(--ink-2); margin: 8px 0 4px; }
+        .pass-modal textarea, .pass-modal select { width: 100%; padding: 8px 10px; border: 1px solid var(--border, #ccc); border-radius: 8px; background: var(--surface, #fff); color: var(--ink); font: inherit; }
+        .pass-modal select { width: auto; font-weight: 600; }
+        .pass-modal-note { font-size: 0.75rem; color: var(--ink-2); margin: 10px 0 0; }
+        .pass-modal-err { color: var(--danger, #b22222); font-size: 0.8rem; min-height: 1em; margin: 6px 0 0; }
+        .pass-modal-bar { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
         .log-btn { border: 1px solid var(--brand-gold); background: transparent; color: var(--brand-gold-dark, var(--ink)); border-radius: 999px; padding: 1px 9px; font-size: 0.72rem; font-weight: 700; cursor: pointer; font-family: inherit; line-height: 1.5; }
         .log-btn:hover { background: var(--brand-gold); color: #232323; }
         .log-btn.in-log { border-color: var(--success); color: var(--success); }
@@ -1234,7 +1245,25 @@
                 <option value="TRACK">
                 <option value="VISITED">
                 <option value="MAYBE">
+                <option value="PASS">
             </datalist>
+
+            <div class="pass-modal-bg" id="passModal" hidden>
+                <div class="pass-modal" role="dialog" aria-labelledby="passModalTitle">
+                    <h3 id="passModalTitle">Pass on this property</h3>
+                    <p class="pass-modal-addr" id="passModalAddr"></p>
+                    <label class="pass-modal-label" for="passModalReason">Why are we passing?</label>
+                    <textarea id="passModalReason" rows="3" placeholder="Negative margin, listed for sale, too much debt…"></textarea>
+                    <label class="pass-modal-label" for="passModalWho">You are</label>
+                    <select id="passModalWho"><option value="GC">GC</option><option value="BC">BC</option><option value="GL">GL</option></select>
+                    <p class="pass-modal-note">It goes into the Camden Log's Pass table with this reason. Only GC or BC can pass.</p>
+                    <p class="pass-modal-err" id="passModalErr"></p>
+                    <div class="pass-modal-bar">
+                        <button type="button" class="btn" onclick="closePassModal()">Cancel</button>
+                        <button type="button" class="btn btn-primary" id="passModalGo" onclick="confirmPassModal()">Pass it</button>
+                    </div>
+                </div>
+            </div>
 
             <div class="cases-grid" id="casesGrid">
                 <div class="loading"><div class="spinner"></div><p>Loading cases...</p></div>
@@ -3746,6 +3775,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             const cleanTag = (tag || '').trim().toUpperCase();
             if (!cleanTag) return;
             if (inputEl) inputEl.value = '';
+            if (cleanTag === 'PASS') { openPassModal(instrumentNumber); return; }
             const container = document.querySelector(`[data-tags-for="${instrumentNumber}"]`);
             const currentTags = container ? JSON.parse(container.getAttribute('data-current-tags') || '[]') : [];
             if (currentTags.includes(cleanTag)) return;
@@ -3768,6 +3798,72 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
                 alert('Error: ' + e.message);
             }
         }
+
+        // ---------- Pass from a card ----------
+        // Typing PASS asks why, then puts the property in the Camden Log's Pass table
+        // (adding it to the log first if needed). The card then shows the grey PASS.
+        let passModalCase = null;
+        function openPassModal(instrumentNumber) {
+            const c = findCachedCase(instrumentNumber);
+            const hit = logIndex && logIndex[instrumentNumber];
+            if (hit && hit.stage === 'pass') { alert('Already in Pass in the Camden Log.'); return; }
+            if (!c || !c.propertyAddress) { alert('This case has no property address yet, so it can’t go in the Camden Log. Resolve the address first.'); return; }
+            passModalCase = instrumentNumber;
+            const btn = document.querySelector(`.log-btn[data-log-for="${instrumentNumber}"]`);
+            const address = (btn && btn.dataset.addr) || `${c.propertyAddress}, ${c.town || ''}, NJ`;
+            document.getElementById('passModalAddr').textContent = address + (hit ? ' (already in the Camden Log)' : '');
+            document.getElementById('passModalAddr').dataset.addr = address;
+            document.getElementById('passModalReason').value = '';
+            document.getElementById('passModalErr').textContent = '';
+            const me = getLogUser();
+            if (me) document.getElementById('passModalWho').value = me.user;
+            document.getElementById('passModal').hidden = false;
+            setTimeout(() => document.getElementById('passModalReason').focus(), 30);
+        }
+        function closePassModal() {
+            document.getElementById('passModal').hidden = true;
+            passModalCase = null;
+        }
+        async function confirmPassModal() {
+            const inst = passModalCase;
+            if (!inst) return;
+            const who = document.getElementById('passModalWho').value;
+            const err = document.getElementById('passModalErr');
+            const go = document.getElementById('passModalGo');
+            try { localStorage.setItem('camdenLogIdentity', JSON.stringify({ user: who })); } catch (e) {}
+            go.disabled = true;
+            try {
+                const r = await fetch('/api/camden/log/from-case', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Auth-Token': authToken, 'X-Tracker-User': who },
+                    body: JSON.stringify({ instrumentNumber: inst, address: document.getElementById('passModalAddr').dataset.addr, stage: 'pass', passReason: document.getElementById('passModalReason').value })
+                });
+                const out = await r.json().catch(() => ({}));
+                if (!r.ok) { err.textContent = out.error || 'Could not pass it'; return; }
+                logIndex = logIndex || {};
+                logIndex[inst] = { id: out.property.id, stage: out.property.stage, visited: (out.property.visits || []).length > 0 };
+                const container = document.querySelector(`[data-tags-for="${inst}"]`);
+                let tags = [];
+                try { tags = JSON.parse((container && container.getAttribute('data-current-tags')) || '[]'); } catch (e) {}
+                tags = tags.filter(t => t !== 'DOCS PULLED' && t !== 'PASS' && t !== 'PURSUE' && t !== 'TRACK');
+                renderTagPills(inst, tags);
+                applySavedEdit(inst, { userTags: tags });
+                refreshLogButtons();
+                if (typeof refreshCamdenMapDots === 'function') refreshCamdenMapDots();
+                closePassModal();
+            } catch (e) {
+                err.textContent = 'Could not reach the server';
+            } finally {
+                go.disabled = false;
+            }
+        }
+        // getLogUser: the "who are you" picked on the Camden Log (shared in this browser).
+        function getLogUser() {
+            try { const w = JSON.parse(localStorage.getItem('camdenLogIdentity') || 'null'); return w && w.user ? w : null; } catch (e) { return null; }
+        }
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && !document.getElementById('passModal').hidden) closePassModal();
+        });
 
         async function removeTag(instrumentNumber, tag) {
             const container = document.querySelector(`[data-tags-for="${instrumentNumber}"]`);
