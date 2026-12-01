@@ -701,6 +701,10 @@
         }
         .tag-pill button { background: none; border: none; color: inherit; cursor: pointer; padding: 0 0 0 2px; font-size: 0.7rem; line-height: 1; opacity: 0.6; }
         .tag-pill button:hover { opacity: 1; }
+        /* From the Camden Log: shown with the tags in grey, changed only in the log. */
+        .tag-pill.log-status { cursor: pointer; background: #e7e6e2; color: #6b6a66; border-color: #d6d4cd; text-decoration: none; }
+        .tag-pill.log-status:hover { border-color: #a9a79f; color: #4a4946; }
+        :root[data-theme="dark"] .tag-pill.log-status { background: #2a2a28; color: #a3a29c; border-color: #3a3a37; }
         /* Court docs: the tick box on a card, and the bar that sends ticked cases to the helper */
         .docs-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 6px; font-size: 0.75rem; }
         .docs-pick { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); cursor: pointer; font-weight: 600; }
@@ -1229,8 +1233,6 @@
             <datalist id="tagSuggestions">
                 <option value="TRACK">
                 <option value="VISITED">
-                <option value="PASS">
-                <option value="PURSUE">
                 <option value="MAYBE">
             </datalist>
 
@@ -2113,8 +2115,21 @@
         // First match wins: a visited property shows as visited whatever else it is tagged.
         // DOCS PULLED comes last: it marks the earliest stage, so any decision tag outranks it.
         const MAP_TAG_COLORS = [['VISITED', '#2563EB'], ['PURSUE', '#16A34A'], ['PASS', 'ink'], ['DOCS PULLED', '#7C3AED']];   // 'ink' = black, or near-white in the dark theme so it stays visible
+        // Card tags plus the Camden Log's decision, so Pursue / Pass from the log color the dot.
+        function mapTagsFor(c) {
+            const tags = (c.userTags || []).slice();
+            const hit = typeof logIndex !== 'undefined' && logIndex && logIndex[c.instrumentNumber];
+            if (hit && (hit.stage === 'pursue' || hit.stage === 'uc')) tags.push('PURSUE');
+            if (hit && hit.stage === 'pass') tags.push('PASS');
+            if (hit && hit.visited) tags.push('VISITED');
+            return tags;
+        }
+        const MAP_PURSUE_VISITED = '#0D9488';   // teal: pursuing and visited
+        const MAP_PASS_VISITED = '#6B1414';     // dark red, near black: passed after a visit
         function mapTagColor(tags) {
             const set = new Set((tags || []).map(t => String(t).toUpperCase()));
+            if (set.has('PURSUE')) return set.has('VISITED') ? MAP_PURSUE_VISITED : '#16A34A';
+            if (set.has('PASS') && set.has('VISITED')) return MAP_PASS_VISITED;
             const hit = MAP_TAG_COLORS.find(([tag]) => set.has(tag));
             return hit ? hit[1] : null;
         }
@@ -2127,8 +2142,10 @@
                 { color: MAP_COLORS.TAX_LIEN, label: 'Tax lien' },
                 { color: MAP_COLORS.inactive, label: 'Closed, sheriff sale run, or other' },
                 { color: MAP_TAG_COLORS[0][1], label: 'Visited' },
-                { color: MAP_TAG_COLORS[1][1], label: 'Pursue' },
-                { color: MAP_TAG_COLORS[2][1], label: 'Pass' },
+                { color: MAP_TAG_COLORS[1][1], label: 'Pursue (Camden Log)' },
+                { color: '#0D9488', label: 'Pursue + visited' },
+                { color: '#6B1414', label: 'Pass + visited' },
+                { color: MAP_TAG_COLORS[2][1], label: 'Pass (Camden Log)' },
                 { color: MAP_TAG_COLORS[3][1], label: 'Docs pulled' }
             ],
             onChange: onCamdenMapChange,
@@ -2144,8 +2161,8 @@
                 id: mapCaseId(c),
                 lat: ll[0],
                 lng: ll[1],
-                onTop: !!mapTagColor(c.userTags),
-                color: mapTagColor(c.userTags) || ((closed || saleRun) ? MAP_COLORS.inactive : (MAP_COLORS[c.plaintiffType] || MAP_COLORS.inactive)),
+                onTop: !!mapTagColor(mapTagsFor(c)),
+                color: mapTagColor(mapTagsFor(c)) || ((closed || saleRun) ? MAP_COLORS.inactive : (MAP_COLORS[c.plaintiffType] || MAP_COLORS.inactive)),
                 title: c.propertyAddress || 'Address pending',
                 subtitle: [c.uspsTown || c.town, 'NJ'].filter(Boolean).join(', '),
                 meta: [
@@ -3498,6 +3515,14 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             const hit = logIndex && logIndex[inst];
             return `<button type="button" class="log-btn${hit ? ' in-log' : ''}" data-log-for="${inst}" data-addr="${escHtml(address || '')}" onclick="logCase(this)" title="${hit ? 'Open this property in the Camden Log' : 'Add this property to the Camden Log'}">${hit ? 'In Log ↗' : '+ Log'}</button>`;
         }
+        function refreshLogStatus() {
+            document.querySelectorAll('[data-tags-for]').forEach(el => {
+                let tags = [];
+                try { tags = JSON.parse(el.getAttribute('data-current-tags') || '[]'); } catch (e) {}
+                renderTagPills(el.getAttribute('data-tags-for'), tags);
+            });
+            if (typeof refreshCamdenMapDots === 'function') refreshCamdenMapDots();
+        }
         function refreshLogButtons() {
             document.querySelectorAll('.log-btn[data-log-for]').forEach(b => {
                 const hit = logIndex && logIndex[b.dataset.logFor];
@@ -3510,7 +3535,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             if (logIndexLoading) return logIndexLoading;
             logIndexLoading = fetch('/api/camden/log/case-index', { headers: { 'X-Auth-Token': authToken } })
                 .then(r => r.ok ? r.json() : null)
-                .then(d => { if (d && d.index) { logIndex = d.index; refreshLogButtons(); } })
+                .then(d => { if (d && d.index) { logIndex = d.index; refreshLogButtons(); refreshLogStatus(); } })
                 .catch(() => {})
                 .finally(() => { logIndexLoading = null; });
             return logIndexLoading;
@@ -3689,8 +3714,23 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
 
         // VISITED and TRACK are ordinary tags picked from the Add tag suggestions; a card
         // tagged TRACK shows on Camden Track.
+        // The log's Pursue / Under Contract / Pass shows as a locked pill (no ✕); clicking
+        // it opens the property in the Camden Log, which is the only place to change it.
+        const LOG_STATUS_PILL = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS' };
+        function logStatusPillHtml(instrumentNumber) {
+            const hit = logIndex && logIndex[instrumentNumber];
+            if (!hit) return '';
+            const labels = [];
+            if (LOG_STATUS_PILL[hit.stage]) labels.push(LOG_STATUS_PILL[hit.stage]);
+            if (hit.visited) labels.push('VISITED');
+            const href = '/camden-log.html?open=' + encodeURIComponent(hit.id);
+            return labels.map(l => `<a class="tag-pill log-status" href="${href}" target="_blank" rel="noopener" title="Set in the Camden Log. Open it there to change">${l}</a>`).join('');
+        }
         function buildTagAreaHtml(instrumentNumber, tags) {
-            const pills = tags.map(tag =>
+            // A VISITED from the log replaces a hand-typed one, so it shows once.
+            const hit = logIndex && logIndex[instrumentNumber];
+            if (hit && hit.visited) tags = tags.filter(t => t !== 'VISITED');
+            const pills = logStatusPillHtml(instrumentNumber) + tags.map(tag =>
                 `<span class="tag-pill">${tag}<button onclick="removeTag('${instrumentNumber}','${tag.replace(/'/g, "\\'")}')">✕</button></span>`
             ).join('');
             return pills + `<input type="text" list="tagSuggestions" placeholder="Add tag..." class="tag-input" onblur="addTag('${instrumentNumber}',this.value,this)" onkeydown="if(event.key==='Enter'){addTag('${instrumentNumber}',this.value,this);event.preventDefault()}" />`;
