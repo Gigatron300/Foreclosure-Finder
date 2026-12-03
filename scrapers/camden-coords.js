@@ -20,7 +20,7 @@ const sqlQuote = value => String(value == null ? '' : value).replace(/'/g, "''")
 
 function munCodesFor(c) {
   if (c?.munCode) return [String(c.munCode).trim()];
-  return resolveMunCodes(c?.town || '').trusted || [];
+  return resolveMunCodes(c?.town || '', c?.county).trusted || [];
 }
 
 function parcelKeyFor(c) {

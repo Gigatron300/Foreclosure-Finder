@@ -139,7 +139,8 @@
       const row = rows[i];
       let score = 0;
 
-      if ((row.venue || '').toUpperCase().includes('CAMDEN')) score += 3;
+      // The county whose cases are being checked (CAMDEN unless the page / script says otherwise).
+      if ((row.venue || '').toUpperCase().includes(String(globalThis.__CSC_VENUE__ || 'CAMDEN').toUpperCase())) score += 3;
       if (pKey && (row.caption || '').toUpperCase().includes(pKey)) score += 2;
       if (!isWithinDateWindow(csvDate, row.date, windowDays)) continue;
       score += dateProximity(csvDate, row.date, windowDays) * 2;
@@ -340,8 +341,8 @@
 // ==UserScript==
 // @name         NJ Courts Status Checker
 // @namespace    http://tampermonkey.net/
-// @version      3.2
-// @description  Auto-checks court case statuses from Camden pipeline data with auto-login CAPTCHA recovery
+// @version      3.3
+// @description  Auto-checks court case statuses from the Camden / Burlington pipeline data with auto-login CAPTCHA recovery
 // @match        https://portal.njcourts.gov/*
 // @match        https://portal-cloud.njcourts.gov/*
 // @match        https://www.njcourts.gov/*
@@ -406,7 +407,7 @@
   async function loadSearchConfig() {
     if (searchConfigLoaded) return;
     try {
-      const resp = await fetch(SERVER + '/api/camden/court-search-config?token=' + encodeURIComponent(TOKEN));
+      const resp = await fetch(countyApi() + '/court-search-config?token=' + encodeURIComponent(TOKEN));
       if (!resp.ok) throw new Error('Server returned ' + resp.status);
       const data = await resp.json();
       globalThis.__CSC_SEARCH_SKIP_WHOLE_WORDS__ = Array.isArray(data && data.containsWholeWords) ? data.containsWholeWords : [];
@@ -440,6 +441,26 @@
   let lastProgress = Date.now();
   const setState = (s) => { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); lastProgress = Date.now(); };
   const clearState = () => localStorage.removeItem(STORAGE_KEY);
+
+  // ============================================================
+  // Which county's pipeline this run checks. Picked on the launcher (kept in GM
+  // storage); a run in progress keeps the county it started with in its state,
+  // so a reload or CAPTCHA recovery mid-run never switches county.
+  // ============================================================
+  const COUNTIES = { camden: 'Camden', burlington: 'Burlington' };
+  const GM_COUNTY_KEY = 'csc_county';
+  function pickedCounty() {
+    const k = GM_getValue(GM_COUNTY_KEY, 'camden');
+    return COUNTIES[k] ? k : 'camden';
+  }
+  function runCounty() {
+    const st = getState();
+    return (st && COUNTIES[st.county]) ? st.county : pickedCounty();
+  }
+  // Base URL for this run's pipeline endpoints, e.g. https://.../api/burlington
+  function countyApi(county = runCounty()) {
+    return SERVER + '/api/' + county;
+  }
 
   // ============================================================
   // Detect which site we're on
@@ -994,6 +1015,8 @@
   const dateDistanceDays = Core.dateDistanceDays;
 
   function findBestMatch(rows, plaintiffName, csvDate, windowDays, searchCandidate) {
+    // Court rows from this county's venue score higher (see Core.findBestMatch).
+    globalThis.__CSC_VENUE__ = COUNTIES[runCounty()].toUpperCase();
     return Core.findBestMatch(rows, plaintiffName, csvDate, windowDays || SEARCH_WINDOW_DAYS, searchCandidate);
   }
 
@@ -1008,7 +1031,7 @@
 
   async function saveToServer(instrumentNumber, courtData) {
     try {
-      await fetch(SERVER + '/api/camden/court-status-update?token=' + encodeURIComponent(TOKEN), {
+      await fetch(countyApi() + '/court-status-update?token=' + encodeURIComponent(TOKEN), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Auth-Token': TOKEN },
         body: JSON.stringify({ instrumentNumber, courtData })
@@ -1024,7 +1047,7 @@
     if (!batchId) return null;
 
     try {
-      const resp = await fetch(SERVER + '/api/camden/court-status-refresh/advance?token=' + encodeURIComponent(TOKEN), {
+      const resp = await fetch(countyApi() + '/court-status-refresh/advance?token=' + encodeURIComponent(TOKEN), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Auth-Token': TOKEN },
         body: JSON.stringify({ batchId, instrumentNumber, status })
@@ -1335,7 +1358,7 @@
 
     let batchText = 'No saved batch found';
     try {
-      const resp = await fetch(SERVER + '/api/camden/court-status-refresh/state?token=' + encodeURIComponent(TOKEN));
+      const resp = await fetch(countyApi(pickedCounty()) + '/court-status-refresh/state?token=' + encodeURIComponent(TOKEN));
       const data = await resp.json();
       if (data.batch && data.batch.status === 'running') {
         batchText = `Saved batch: ${data.batch.remainingCount} remaining`;
@@ -1347,16 +1370,28 @@
     launcher.innerHTML = `
       <div style="position:fixed;top:10px;right:10px;width:320px;z-index:99999;background:#0f172a;color:#e2e8f0;border-radius:12px;padding:16px;font-family:system-ui,sans-serif;box-shadow:0 8px 32px rgba(0,0,0,.7);border:1px solid #334155;">
         <h3 style="margin:0 0 10px;color:#38bdf8;font-size:15px;">Court Status Checker</h3>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px;">County
+          <select id="csc-county" style="flex:1;padding:6px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;">
+            ${Object.entries(COUNTIES).map(([k, label]) => `<option value="${k}"${k === pickedCounty() ? ' selected' : ''}>${label}</option>`).join('')}
+          </select>
+        </label>
         <div style="color:#94a3b8;font-size:12px;margin-bottom:10px;">${batchText}</div>
         <button id="csc-btn-new" style="width:100%;padding:10px;border-radius:8px;border:none;cursor:pointer;margin:4px 0;background:#2563eb;color:#fff;">New Batch</button>
         <button id="csc-btn-resume" style="width:100%;padding:10px;border-radius:8px;border:none;cursor:pointer;margin:4px 0;background:#0f766e;color:#fff;">Continue Batch</button>
         <button id="csc-btn-standard" style="width:100%;padding:10px;border-radius:8px;border:none;cursor:pointer;margin:4px 0;background:#475569;color:#fff;">New Cases</button>
-        <button id="csc-btn-tracked" title="Re-check only the Camden cards marked TRACK (any status)" style="width:100%;padding:10px;border-radius:8px;border:none;cursor:pointer;margin:4px 0;background:#b7791f;color:#fff;">Tracked Cases</button>
-        <button id="csc-btn-errors" title="Re-check only the Camden cards a previous run saved as ERROR" style="width:100%;padding:10px;border-radius:8px;border:none;cursor:pointer;margin:4px 0;background:#c2410c;color:#fff;">Retry Errors</button>
+        <button id="csc-btn-tracked" title="Re-check only the cards marked TRACK (any status) in the picked county" style="width:100%;padding:10px;border-radius:8px;border:none;cursor:pointer;margin:4px 0;background:#b7791f;color:#fff;">Tracked Cases</button>
+        <button id="csc-btn-errors" title="Re-check only the cards a previous run saved as ERROR in the picked county" style="width:100%;padding:10px;border-radius:8px;border:none;cursor:pointer;margin:4px 0;background:#c2410c;color:#fff;">Retry Errors</button>
         <button id="csc-btn-test"style="width:100%;padding:10px;border-radius:8px;border:none;cursor:pointer;margin:4px 0;background:#334155;color:#94a3b8;">Test Run (10)</button>
       </div>
     `;
     document.body.appendChild(launcher);
+
+    // Switching county redraws the launcher so the saved-batch line is that county's.
+    document.getElementById('csc-county').addEventListener('change', (e) => {
+      GM_setValue(GM_COUNTY_KEY, e.target.value);
+      launcher.remove();
+      showLauncher();
+    });
 
     document.getElementById('csc-btn-new').addEventListener('click', () => startRun({ testMode: false, mode: 'refresh', resume: false }));
     document.getElementById('csc-btn-resume').addEventListener('click', () => startRun({ testMode: false, mode: 'refresh', resume: true }));
@@ -1370,13 +1405,14 @@
     const launcher = document.getElementById('csc-launcher');
     if (launcher) launcher.remove();
 
-    const loadingState = { done: 0, total: 0, open: 0, closed: 0, stay: 0, notFound: 0, errors: 0, cases: [], currentIndex: 0, mode, batch: null };
+    const county = pickedCounty();
+    const loadingState = { done: 0, total: 0, open: 0, closed: 0, stay: 0, notFound: 0, errors: 0, cases: [], currentIndex: 0, mode, batch: null, county };
     showPanel(loadingState);
     setStatus('Fetching cases from server...');
 
     let payload;
     try {
-      let url = SERVER + '/api/camden/court-status-cases?token=' + encodeURIComponent(TOKEN) + (testMode ? '&test=true' : '');
+      let url = countyApi(county) + '/court-status-cases?token=' + encodeURIComponent(TOKEN) + (testMode ? '&test=true' : '');
       if (tracked) {
         url += '&tracked=true';
       } else if (errorsOnly) {
@@ -1399,11 +1435,12 @@
     const batch = Array.isArray(payload) ? null : (payload?.batch || null);
 
     if (!cases.length) {
-      setStatusByType('info', payload?.message || (tracked ? 'No tracked cases. Mark cards TRACK on the Camden tab first.' : errorsOnly ? 'No ERROR cases to retry.' : 'No cases available.'));
+      setStatusByType('info', payload?.message || (tracked ? `No tracked cases. Mark cards TRACK on the ${COUNTIES[county]} tab first.` : errorsOnly ? 'No ERROR cases to retry.' : 'No cases available.'));
       return;
     }
 
     const state = {
+      county,
       cases,
       batch,
       mode,

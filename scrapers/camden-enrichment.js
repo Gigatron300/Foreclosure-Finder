@@ -267,8 +267,9 @@ function sameStreetAddress(a, b) {
 
 // The USPS place name for a parcel, or '' when the mailing address cannot
 // vouch for one.
-function uspsPlaceForParcel(attrs) {
+function uspsPlaceForParcel(attrs, county) {
   if (!attrs) return '';
+  const profile = countyProfile(county);
   // An owner mailing somewhere other than the property tells us their city,
   // not the property's.
   if (!sameStreetAddress(attrs.ST_ADDRESS, attrs.PROP_LOC)) return '';
@@ -284,8 +285,8 @@ function uspsPlaceForParcel(attrs) {
   // Second candidate covers a state fused onto the city ("BLACKWOODNJ").
   for (const candidate of [base, base.replace(/NJ$/, '').trim()]) {
     if (!candidate) continue;
-    const canonical = PLACE_NAME_ALIASES[candidate] || candidate;
-    if (CAMDEN_PLACE_NAMES.has(canonical)) return canonical;
+    const canonical = profile.placeAliases[candidate] || candidate;
+    if (profile.placeNames.has(canonical)) return canonical;
   }
   return '';
 }
@@ -295,6 +296,79 @@ function uspsPlaceForParcel(attrs) {
 // null PROP_LOC - so COUNTY='CAMDEN' silently drops them and lets a
 // neighbouring town's parcel win instead. Camden County is 04xx.
 const CAMDEN_MUN_FILTER = "PCL_MUN LIKE '04%'";
+
+// ============================================================
+// Burlington County (03xx)
+// ------------------------------------------------------------
+// The Burlington Clerk's "Town Name" column is always the legal municipality
+// ("MOUNT LAUREL TWP"), so there are no locality aliases to resolve. Codes
+// checked against PCL_MUN / MUN_NAME in the NJ parcel layer.
+// ============================================================
+const BURLINGTON_TOWN_TO_MUN_CODE = {};
+[
+  ['0301', 'BASS RIVER TWP'], ['0302', 'BEVERLY CITY'], ['0303', 'BORDENTOWN CITY'],
+  ['0304', 'BORDENTOWN TWP'], ['0305', 'BURLINGTON CITY'], ['0306', 'BURLINGTON TWP'],
+  ['0307', 'CHESTERFIELD TWP'], ['0308', 'CINNAMINSON TWP'], ['0309', 'DELANCO TWP'],
+  ['0310', 'DELRAN TWP'], ['0311', 'EASTAMPTON TWP'], ['0312', 'EDGEWATER PARK TWP'],
+  ['0313', 'EVESHAM TWP'], ['0314', 'FIELDSBORO BORO'], ['0315', 'FLORENCE TWP'],
+  ['0316', 'HAINESPORT TWP'], ['0317', 'LUMBERTON TWP'], ['0318', 'MANSFIELD TWP'],
+  ['0319', 'MAPLE SHADE TWP'], ['0320', 'MEDFORD TWP'], ['0321', 'MEDFORD LAKES BORO'],
+  ['0322', 'MOORESTOWN TWP'], ['0323', 'MT HOLLY TWP'], ['0324', 'MT LAUREL TWP'],
+  ['0325', 'NEW HANOVER TWP'], ['0326', 'NORTH HANOVER TWP'], ['0327', 'PALMYRA BORO'],
+  ['0328', 'PEMBERTON BORO'], ['0329', 'PEMBERTON TWP'], ['0330', 'RIVERSIDE TWP'],
+  ['0331', 'RIVERTON BORO'], ['0332', 'SHAMONG TWP'], ['0333', 'SOUTHAMPTON TWP'],
+  ['0334', 'SPRINGFIELD TWP'], ['0335', 'TABERNACLE TWP'], ['0336', 'WASHINGTON TWP'],
+  ['0337', 'WESTAMPTON TWP'], ['0338', 'WILLINGBORO TWP'], ['0339', 'WOODLAND TWP'],
+  ['0340', 'WRIGHTSTOWN BORO'],
+].forEach(([code, name]) => {
+  BURLINGTON_TOWN_TO_MUN_CODE[name] = code;
+  // A bare name ("WILLINGBORO") is unambiguous unless a City and a Twp share it.
+  const bare = name.replace(/\s+(TWP|BORO|CITY)$/, '');
+  if (!['BORDENTOWN', 'BURLINGTON', 'PEMBERTON'].includes(bare)) BURLINGTON_TOWN_TO_MUN_CODE[bare] = code;
+});
+BURLINGTON_TOWN_TO_MUN_CODE['NO HANOVER TWP'] = '0326';
+
+// USPS place names inside Burlington municipalities (Browns Mills is in
+// Pemberton Twp, Marlton in Evesham...). Only used when the owner mails to the
+// property itself, see uspsPlaceForParcel().
+const BURLINGTON_PLACE_NAMES = new Set([
+  'BASS RIVER', 'BEVERLY', 'BORDENTOWN', 'BROWNS MILLS', 'BURLINGTON', 'CHATSWORTH',
+  'CHESTERFIELD', 'CINNAMINSON', 'COLUMBUS', 'COOKSTOWN', 'CROSSWICKS', 'DELANCO',
+  'DELRAN', 'EASTAMPTON', 'EDGEWATER PARK', 'FIELDSBORO', 'FLORENCE', 'HAINESPORT',
+  'INDIAN MILLS', 'JOBSTOWN', 'JULIUSTOWN', 'LUMBERTON', 'MAPLE SHADE', 'MARLTON',
+  'MEDFORD', 'MEDFORD LAKES', 'MOORESTOWN', 'MT HOLLY', 'MT LAUREL', 'NEW EGYPT',
+  'NEW GRETNA', 'PALMYRA', 'PEMBERTON', 'RIVERSIDE', 'RIVERTON', 'ROEBLING',
+  'SHAMONG', 'SOUTHAMPTON', 'TABERNACLE', 'VINCENTOWN', 'WESTAMPTON', 'WILLINGBORO',
+  'WRIGHTSTOWN',
+]);
+const BURLINGTON_PLACE_ALIASES = { 'MOUNT HOLLY': 'MT HOLLY', 'MOUNT LAUREL': 'MT LAUREL' };
+
+// Everything county-specific about a parcel lookup. Cases carry `county`, so
+// shared code (coords, enrichment) picks the profile off the case itself.
+const COUNTY_PROFILES = {
+  camden: {
+    label: 'Camden',
+    townToMun: TOWN_TO_MUN_CODE,
+    localities: LOCALITY_TO_MUN_CODES,
+    nearby: NEARBY_MUN_CODES,
+    placeNames: CAMDEN_PLACE_NAMES,
+    placeAliases: PLACE_NAME_ALIASES,
+    munFilter: CAMDEN_MUN_FILTER,
+  },
+  burlington: {
+    label: 'Burlington',
+    townToMun: BURLINGTON_TOWN_TO_MUN_CODE,
+    localities: {},
+    nearby: {},
+    placeNames: BURLINGTON_PLACE_NAMES,
+    placeAliases: BURLINGTON_PLACE_ALIASES,
+    munFilter: "PCL_MUN LIKE '03%'",
+  },
+};
+
+function countyProfile(county) {
+  return COUNTY_PROFILES[String(county || 'camden').trim().toLowerCase()] || COUNTY_PROFILES.camden;
+}
 
 // Ordered spellings to look up for a raw town string, most specific first, so
 // "BERLIN TWP" resolves to 0406 before the bare-"BERLIN" fallbacks apply.
@@ -326,7 +400,8 @@ function townNameVariants(raw) {
 // contributes all of its readings. Everything reachable from a looser spelling
 // lands in nearby - so "BERLIN TWP" trusts 0406 alone, and Berlin Boro becomes
 // a suggestion rather than a silent substitution.
-function resolveMunCodes(rawTown) {
+function resolveMunCodes(rawTown, county) {
+  const profile = countyProfile(county);
   const trusted = [], nearby = [];
   const push = (list, code) => {
     if (code && !trusted.includes(code) && !nearby.includes(code)) list.push(code);
@@ -334,8 +409,8 @@ function resolveMunCodes(rawTown) {
   let trustedSettled = false;
 
   for (const variant of townNameVariants(rawTown)) {
-    const municipality = TOWN_TO_MUN_CODE[variant];
-    const locality = LOCALITY_TO_MUN_CODES[variant];
+    const municipality = profile.townToMun[variant];
+    const locality = profile.localities[variant];
 
     if (!trustedSettled && municipality) {
       push(trusted, municipality);
@@ -347,7 +422,7 @@ function resolveMunCodes(rawTown) {
       push(nearby, municipality);
       for (const code of locality || []) push(nearby, code);
     }
-    for (const code of NEARBY_MUN_CODES[variant] || []) push(nearby, code);
+    for (const code of profile.nearby[variant] || []) push(nearby, code);
   }
   return { trusted, nearby };
 }
@@ -644,7 +719,8 @@ function parseCSVLine(line) {
   return values;
 }
 
-function parseCamdenCSV(csvText) {
+function parseCamdenCSV(csvText, options = {}) {
+  const countyLabel = options.county || 'Camden';
   const lines = csvText.split(/\r?\n/).filter(l => l.trim());
   if (lines.length < 2) throw new Error('CSV appears empty');
 
@@ -790,7 +866,7 @@ function parseCamdenCSV(csvText) {
       allDefendants: raw.defendantNames,
       searchNames: uniqueNames([...searchablePersonDefendants, ...personPlaintiffFallbacks]),
       searchCandidates,
-      county: 'Camden',
+      county: countyLabel,
       state: 'NJ',
       courtStatus: raw.courtStatus || '',
       courtDocketNumber: raw.courtDocket || '',
@@ -827,7 +903,7 @@ function parseCamdenCSV(csvText) {
   }
 
   return {
-    source: 'Camden County Clerk - Lis Pendens Filed',
+    source: options.source || 'Camden County Clerk - Lis Pendens Filed',
     processedAt: new Date().toISOString(),
     importMetadata: {
       hasCourtStatusColumn: col.courtStatus >= 0,
@@ -838,6 +914,92 @@ function parseCamdenCSV(csvText) {
     summary: { byPlaintiffType, byDefendantType, byTown },
     cases: scoredCases
   };
+}
+
+// ============================================================
+// Burlington County Clerk CSV
+// ------------------------------------------------------------
+// Headers: Type, Direct Party, Indirect Party, Instrument #, Recorded,
+// Town Name, Block, Lot, Qualifier, Book, Page, Action
+// One row per defendant (Direct Party = the owner, Indirect Party = the
+// lender), often with exact duplicate rows. Rewritten into the Camden layout
+// (Party Code R = defendant, D = plaintiff) so every downstream step is shared.
+// ============================================================
+
+// Government parties named only to cut off their liens (the United States, the
+// State, a township, a housing agency). Never the owner, so they are dropped.
+const GOVERNMENT_PARTY_PATTERNS = [
+  /^UNITED STATES( OF AMERICA)?$/,
+  /^UNITED STATES (OF AMERICA )?(DEPT|DEPARTMENT|INTERNAL|SECRETARY|SMALL BUSINESS)\b/,
+  /\bINTERNAL REVENUE\b/,
+  /\b(ST|STATE) OF\b/,                       // NEW JERSEY ST OF, STATE OF NEW JERSEY
+  /^NEW JERSE?Y\b/,                          // NEW JERSEY HOUSING & MTG FIN AGENCY ...
+  /\b(DIVISION|DEPT|DEPARTMENT|BUREAU) OF\b/,
+  /\b(TWP|TOWNSHIP|BORO|BOROUGH|CITY|COUNTY) OF\b/,
+  /\b(TWP|BORO|CITY)$/,                      // DELRAN TWP, PALMYRA BORO
+  /\bTREASUR(ER|Y)\b/,
+  /\b(MUNICIPAL|UTILITIES|SEWERAGE|SEWER|WATER) AUTH(ORITY)?\b/,
+  /\bHOUSING (AUTH|AUTHORITY|REHABILITATION)\b/,
+];
+
+function isGovernmentParty(name) {
+  const n = String(name || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  if (!n) return false;
+  return GOVERNMENT_PARTY_PATTERNS.some(re => re.test(n));
+}
+
+function parseBurlingtonCSV(csvText) {
+  const lines = String(csvText || '').replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim());
+  if (lines.length < 2) throw new Error('CSV appears empty');
+  const header = parseCSVLine(lines[0]).map(h => h.toLowerCase().replace(/[^a-z]/g, ''));
+  const idx = name => header.indexOf(name);
+  const col = {
+    type: idx('type'), direct: idx('directparty'), indirect: idx('indirectparty'),
+    instr: header.findIndex(h => h.startsWith('instrument')), recorded: idx('recorded'),
+    town: idx('townname'), block: idx('block'), lot: idx('lot'), qualifier: idx('qualifier'),
+    book: idx('book'), page: idx('page'),
+  };
+  if (col.direct < 0 || col.instr < 0) {
+    throw new Error('Not a Burlington County Clerk export (needs Direct Party and Instrument # columns)');
+  }
+
+  const out = ['Party Code,Name,Cross Name,Date,Type,Book Type,Book,Page,Town,Lot,Block,Instr#'];
+  const seen = new Set();
+  let droppedGovernment = 0;
+  const cell = (v, i) => (i >= 0 ? (v[i] || '').trim() : '');
+  const csvField = value => (/[",]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+  const emit = (partyCode, name, cross, v) => {
+    const instr = cell(v, col.instr);
+    const key = `${instr}|${partyCode}|${name}`;
+    if (!instr || !name || seen.has(key)) return;
+    seen.add(key);
+    const town = cell(v, col.town);
+    // Camden's Lot column carries the condo qualifier glued on ("2C505A"),
+    // which splitLotQualifier() takes apart again for the parcel lookup.
+    const lot = cell(v, col.lot) + cell(v, col.qualifier).replace(/\s+/g, '');
+    out.push([
+      partyCode, name, cross, cell(v, col.recorded), cell(v, col.type) || 'LIS PENDENS', '',
+      cell(v, col.book), cell(v, col.page), town === 'UNKNOWN' ? '' : town, lot, cell(v, col.block), instr,
+    ].map(csvField).join(','));
+  };
+
+  for (let i = 1; i < lines.length; i++) {
+    const v = parseCSVLine(lines[i]);
+    const owner = cell(v, col.direct);
+    const lender = cell(v, col.indirect);
+    // The lender row first, so it is the case's primary plaintiff.
+    emit('D', lender, owner, v);
+    if (isGovernmentParty(owner)) { droppedGovernment++; continue; }
+    emit('R', owner, lender, v);
+  }
+
+  const parsed = parseCamdenCSV(out.join('\n'), {
+    county: 'Burlington',
+    source: 'Burlington County Clerk - Lis Pendens',
+  });
+  parsed.totalRows = lines.length - 1;
+  parsed.importMetadata = { ...parsed.importMetadata, droppedGovernmentRows: droppedGovernment };
+  return parsed;
 }
 
 // ============================================================
@@ -1028,7 +1190,8 @@ const parcelKey = (f) => {
 // municipalities *rank* the results, rather than querying each town in turn.
 // Costs the same single request in the common case, and still finds the parcel
 // when the Clerk's town label is wrong.
-async function queryParcel(munCodes, block, lot) {
+async function queryParcel(munCodes, block, lot, county) {
+  const profile = countyProfile(county);
   // Accepts { trusted, nearby } from resolveMunCodes, or a plain array.
   const spec = Array.isArray(munCodes) || !munCodes || typeof munCodes === 'string'
     ? { trusted: (Array.isArray(munCodes) ? munCodes : [munCodes]).filter(Boolean), nearby: [] }
@@ -1046,13 +1209,13 @@ async function queryParcel(munCodes, block, lot) {
     // A single clean hit needs no county-wide confirmation; anything else
     // (nothing, no address, or a tie) falls through to the full search.
     if (addressedPrimary.length && new Set(addressedPrimary.map(parcelKey)).size === 1) {
-      const result = toParcelResult(addressedPrimary);
+      const result = toParcelResult(addressedPrimary, county);
       result.matchedVia = 'primary';
       return result;
     }
   }
 
-  const features = await runClauses(buildWhereClauses(CAMDEN_MUN_FILTER, block, lot));
+  const features = await runClauses(buildWhereClauses(profile.munFilter, block, lot));
   if (!features.length) return null;
 
   const hit = pickByCandidate(features, candidates);
@@ -1086,7 +1249,7 @@ async function queryParcel(munCodes, block, lot) {
   // address, not a failed match - the valuation fields are still usable.
   const addressed = scoped.filter(f => ((f.attributes || {}).PROP_LOC || '').trim());
   if (!addressed.length) {
-    const result = toParcelResult(scoped);
+    const result = toParcelResult(scoped, county);
     result.matchedVia = matchedVia;
     result.noAddressOnFile = true;
     return result;
@@ -1107,7 +1270,7 @@ async function queryParcel(munCodes, block, lot) {
     };
   }
 
-  const result = toParcelResult(addressed);
+  const result = toParcelResult(addressed, county);
   result.matchedVia = matchedVia;
 
   // Either a neighbouring municipality carries this block/lot, or nothing in
@@ -1123,12 +1286,12 @@ async function queryParcel(munCodes, block, lot) {
   return result;
 }
 
-function toParcelResult(features) {
+function toParcelResult(features, county) {
   const attrs = features[0].attributes || {};
   return {
     propertyAddress: (attrs.PROP_LOC || '').trim(),
     municipality: (attrs.MUN_NAME || '').trim(),
-    uspsTown: uspsPlaceForParcel(attrs),
+    uspsTown: uspsPlaceForParcel(attrs, county),
     propertyClass: attrs.PROP_CLASS || '',
     buildingDesc: (attrs.BLDG_DESC || '').trim(),
     landValue: attrs.LAND_VAL,
@@ -1166,7 +1329,7 @@ async function enrichCamdenCases(data, options = {}) {
   // Auditing addresses an earlier run already stored.
   let verified = 0, disagreed = 0, unconfirmed = 0;
 
-  console.log(`\n🏠 Camden County Address Enrichment`);
+  console.log(`\n🏠 ${countyProfile((cases[0] || {}).county).label} County Address Enrichment`);
   console.log(`${'='.repeat(50)}`);
   console.log(`Cases: ${total}`);
   console.log(`API: NJ MOD-IV ArcGIS REST\n`);
@@ -1186,7 +1349,7 @@ async function enrichCamdenCases(data, options = {}) {
       // self-evidently right. Disagreements are flagged, never overwritten -
       // the stored value may be a manual correction.
       try {
-        const result = await queryParcel(resolveMunCodes(c.town), c.block, c.lot);
+        const result = await queryParcel(resolveMunCodes(c.town, c.county), c.block, c.lot, c.county);
         const found = (result && !result.ambiguous && !result.needsReview && result.propertyAddress) || '';
         const same = found && found.toUpperCase() === String(c.propertyAddress).toUpperCase();
 
@@ -1232,7 +1395,7 @@ async function enrichCamdenCases(data, options = {}) {
       if (needsBackfill) {
         await delay(400);
         try {
-          const result = await queryParcel(resolveMunCodes(c.town), c.block, c.lot);
+          const result = await queryParcel(resolveMunCodes(c.town, c.county), c.block, c.lot, c.county);
           if (result && !result.ambiguous) {
             if (!c.lastSaleDate && result.saleDate) {
               c.lastSaleDate = result.saleDate;
@@ -1254,7 +1417,7 @@ async function enrichCamdenCases(data, options = {}) {
     const town = normalizeTownName(c.town);
     const block = (c.block || '').trim();
     const lot = (c.lot || '').trim();
-    const munCodes = resolveMunCodes(town);
+    const munCodes = resolveMunCodes(town, c.county);
 
     if (!munCodes.trusted.length && !munCodes.nearby.length) {
       // Not fatal - queryParcel still searches the whole county by block/lot.
@@ -1271,7 +1434,7 @@ async function enrichCamdenCases(data, options = {}) {
     await delay(400);
 
     try {
-      const result = await queryParcel(munCodes, block, lot);
+      const result = await queryParcel(munCodes, block, lot, c.county);
 
       if (result && result.ambiguous) {
         c.enrichmentError = `Ambiguous (${result.reason}): ${result.candidates.join(' | ')}`;
@@ -1403,6 +1566,9 @@ async function enrichCamdenCases(data, options = {}) {
 module.exports = {
   parseCSVLine,
   parseCamdenCSV,
+  parseBurlingtonCSV,
+  isGovernmentParty,
+  countyProfile,
   enrichCamdenCases,
   scoreCamdenCase,
   classifyCourtCaseType,

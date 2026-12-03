@@ -1017,6 +1017,8 @@
                     <a href="/camden.html" data-tab="camden" class="active">Camden Pipeline</a>
                     <a href="/camden-track" data-tab="camden">Camden Track</a>
                     <a href="/camden-log.html" data-tab="camden">Camden Log</a>
+                    <a href="/burlington.html" data-tab="burlington">Burlington Pipeline</a>
+                    <a href="/burlington-track" data-tab="burlington">Burlington Track</a>
                 </nav>
             </div>
         </header>
@@ -1335,16 +1337,44 @@
     <script>
         let authToken = siteAuth.get();
 
+        // One page, two counties: /camden.html + /camden-track and /burlington.html +
+        // /burlington-track. Data comes from /api/<county>; only Camden has the Camden Log.
+        const PIPELINE_COUNTY = /^\/burlington/.test(location.pathname) ? 'burlington' : 'camden';
+        const COUNTY = {
+            camden: {
+                label: 'Camden', hasLog: true, sheriffCounty: 'Camden',
+                pipelinePath: '/camden.html', trackPath: '/camden-track',
+                mapView: { center: [39.86, -75.0], zoom: 10 }, storagePrefix: 'camden'
+            },
+            burlington: {
+                label: 'Burlington', hasLog: false, sheriffCounty: 'Burlington',
+                pipelinePath: '/burlington.html', trackPath: '/burlington-track',
+                mapView: { center: [39.93, -74.72], zoom: 10 }, storagePrefix: 'burlington'
+            }
+        }[PIPELINE_COUNTY];
+        const API = '/api/' + PIPELINE_COUNTY;
+        if (PIPELINE_COUNTY !== 'camden') {
+            document.title = COUNTY.label + ' County Pipeline | Blake Management';
+            const setText = (sel, html) => { const el = document.querySelector(sel); if (el) el.innerHTML = html; };
+            setText('.login-subtitle', COUNTY.label + ' County Pipeline');
+            setText('.page-title', COUNTY.label + ' County &mdash; Lis Pendens Pipeline');
+            setText('#uploadSection h3', 'Upload ' + COUNTY.label + ' County Lis Pendens CSV');
+            setText('#uploadSection p', 'Export the Lis Pendens filings from the ' + COUNTY.label + ' County Clerk&rsquo;s records search. Upload the whole file each time: court status, tags, notes and resolved addresses carry over.');
+            document.querySelectorAll('.nav-links a').forEach(a => {
+                a.classList.toggle('active', a.getAttribute('href') === COUNTY.pipelinePath);
+            });
+        }
+
         // Camden Track (/camden-track): same page, only cards tagged TRACK, and just the
         // cards and filters on screen. CSS under body.track-view hides the rest.
-        const TRACK_VIEW = /^\/camden-track\/?$/.test(location.pathname);
+        const TRACK_VIEW = /^\/(camden|burlington)-track\/?$/.test(location.pathname);
         if (TRACK_VIEW) {
             document.body.classList.add('track-view');
-            document.title = 'Camden Track | Blake Management';
+            document.title = COUNTY.label + ' Track | Blake Management';
             const title = document.querySelector('.page-title');
-            if (title) title.innerHTML = 'Camden County &mdash; Tracked';
+            if (title) title.innerHTML = COUNTY.label + ' County &mdash; Tracked';
             document.querySelectorAll('.nav-links a').forEach(a => {
-                a.classList.toggle('active', a.getAttribute('href') === '/camden-track');
+                a.classList.toggle('active', a.getAttribute('href') === COUNTY.trackPath);
             });
             const caseHeading = document.querySelector('.results-header h2');
             if (caseHeading && caseHeading.firstChild) caseHeading.firstChild.textContent = 'Tracked ';
@@ -1507,7 +1537,7 @@
 
         function checkExistingAuth() {
             if (authToken) {
-                fetch('/api/camden', { headers: { 'X-Auth-Token': authToken } })
+                fetch(API, { headers: { 'X-Auth-Token': authToken } })
                     .then(r => {
                         if (r.status === 403) {
                             showCamdenNoAccess();
@@ -1868,7 +1898,7 @@
                     authToken = password;
                     siteAuth.set(authToken);
                     syncNavTabs(authToken);
-                    if (!(data.tabs || []).includes('camden')) {
+                    if (!(data.tabs || []).includes(PIPELINE_COUNTY)) {
                         showCamdenNoAccess();
                         return;
                     }
@@ -1888,13 +1918,13 @@
         function showCamdenNoAccess() {
             document.getElementById('loginOverlay').style.display = 'flex';
             const err = document.getElementById('loginError');
-            err.innerHTML = 'This password doesn’t have access to the Camden Pipeline. <a href="/pipeline.html">Go to the MontCo Pipeline</a>';
+            err.innerHTML = `This password doesn’t have access to the ${COUNTY.label} Pipeline. <a href="/pipeline.html">Go to the MontCo Pipeline</a>`;
             err.style.display = 'block';
         }
 
         async function checkCsvStatus() {
             try {
-                const r = await fetch('/api/camden/csv-status', { headers: { 'X-Auth-Token': authToken } });
+                const r = await fetch(API + '/csv-status', { headers: { 'X-Auth-Token': authToken } });
                 const data = await r.json();
                 const el = document.getElementById('csvStatus');
                 if (data.exists) {
@@ -1905,7 +1935,7 @@
                             `Enrichment: ${data.enrichmentSummary.addressesFound} addresses found (${data.enrichmentSummary.hitRate} hit rate)`;
                     }
                 } else {
-                    el.textContent = 'No data uploaded - please upload a Camden County Lis Pendens CSV';
+                    el.textContent = `No data uploaded - please upload a ${COUNTY.label} County Lis Pendens CSV`;
                     el.className = 'csv-status no-file';
                 }
             } catch (e) { console.error(e); }
@@ -1918,7 +1948,7 @@
             el.textContent = 'Uploading and parsing...';
             try {
                 const csvData = await file.text();
-                const r = await fetch('/api/camden/upload-csv', {
+                const r = await fetch(API + '/upload-csv', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ csvData, filename: file.name })
@@ -1951,7 +1981,7 @@
         // Notes and tags are saved on the server, so a tab that loads later sees them. This keeps
         // tabs that are already open in sync: Camden and Camden Track (or two of either) in this
         // browser tell each other about each saved edit and update the card in place.
-        const caseEditChannel = (typeof BroadcastChannel === 'function') ? new BroadcastChannel('camden-case-edits') : null;
+        const caseEditChannel = (typeof BroadcastChannel === 'function') ? new BroadcastChannel(COUNTY.storagePrefix + '-case-edits') : null;
 
         function applySavedEdit(instrumentNumber, patch) {
             patchCachedCase(instrumentNumber, patch);
@@ -2108,7 +2138,7 @@
         }
 
         // ---- Repeat Defendants panel ------------------------------------------
-        const REPEAT_PANEL_KEY = 'camdenRepeatPanel:open';
+        const REPEAT_PANEL_KEY = COUNTY.storagePrefix + 'RepeatPanel:open';
         let repeatPanelListFor = null;
         let repeatPanelList = [];
 
@@ -2227,17 +2257,17 @@
         }
         const camdenMap = CaseMap.create({
             mount: document.getElementById('camdenMapMount'),
-            storageKey: TRACK_VIEW ? 'camdenTrackMap' : 'camdenMap',
-            defaultView: { center: [39.86, -75.0], zoom: 10 },
+            storageKey: COUNTY.storagePrefix + (TRACK_VIEW ? 'TrackMap' : 'Map'),
+            defaultView: COUNTY.mapView,
             legend: [
                 { color: MAP_COLORS.MORTGAGE, label: 'Mortgage' },
                 { color: MAP_COLORS.TAX_LIEN, label: 'Tax lien' },
                 { color: MAP_COLORS.inactive, label: 'Closed, sheriff sale run, or other' },
                 { color: MAP_TAG_COLORS[0][1], label: 'Visited' },
-                { color: MAP_TAG_COLORS[1][1], label: 'Pursue (Camden Log)' },
+                { color: MAP_TAG_COLORS[1][1], label: COUNTY.hasLog ? 'Pursue (Camden Log)' : 'Pursue' },
                 { color: '#0D9488', label: 'Pursue + visited' },
                 { color: '#6B1414', label: 'Pass + visited' },
-                { color: MAP_TAG_COLORS[2][1], label: 'Pass (Camden Log)' },
+                { color: MAP_TAG_COLORS[2][1], label: COUNTY.hasLog ? 'Pass (Camden Log)' : 'Pass' },
                 { color: MAP_TAG_COLORS[3][1], label: 'Docs pulled' }
             ],
             onChange: onCamdenMapChange,
@@ -2334,7 +2364,7 @@
             camdenCoordsRequested = true;
             clearTimeout(camdenCoordsTimer);
             try {
-                const response = await fetch('/api/camden/coords', { headers: { 'X-Auth-Token': authToken } });
+                const response = await fetch(API + '/coords', { headers: { 'X-Auth-Token': authToken } });
                 if (!response.ok) throw new Error(`Coordinates request failed (${response.status})`);
                 const data = await response.json();
                 camdenCoords = data.coords || {};
@@ -2357,7 +2387,7 @@
         // /camden.html?case=<instrument #> (the Camden Log's "Open card" link) pins that
         // card to the top, even when the current filters would hide it.
         let camdenPinFromLog = false;
-        if (!TRACK_VIEW) {
+        if (!TRACK_VIEW && COUNTY.hasLog) {
             CamdenNav.register('pipeline', payload => {
                 if (!payload.inst || !authToken) return false;
                 camdenPinnedCase = String(payload.inst).replace(/[^\w.\-]/g, '');
@@ -2441,7 +2471,7 @@
             if (!forceRefresh && camdenDataCachePromise) return camdenDataCachePromise;
 
             camdenDataCachePromise = (async () => {
-                const r = await fetch('/api/camden?sortBy=daysSinceFiling&sortOrder=desc', {
+                const r = await fetch(API + '?sortBy=daysSinceFiling&sortOrder=desc', {
                     headers: { 'X-Auth-Token': authToken }
                 });
                 const data = await r.json();
@@ -2735,7 +2765,7 @@
                     sheriffKeys,
                     sheriffOutcomes,
                     emptyMessage: TRACK_VIEW
-                        ? (allCases.length ? 'No tracked cards match these filters.' : 'No tracked cards yet. Mark a card TRACK on the Camden Pipeline tab and it shows up here.')
+                        ? (allCases.length ? 'No tracked cards match these filters.' : `No tracked cards yet. Mark a card TRACK on the ${COUNTY.label} Pipeline tab and it shows up here.`)
                         : 'No cases found. Upload a CSV to get started.'
                 };
                 renderCamdenCards(cases);
@@ -2878,7 +2908,7 @@
             // Re-read every 5 minutes: outcome batches land through the day after a deploy.
             if (camdenSheriffOutcomesPromise && Date.now() - camdenSheriffOutcomesAt < 5 * 60 * 1000) return camdenSheriffOutcomesPromise;
             camdenSheriffOutcomesAt = Date.now();
-            camdenSheriffOutcomesPromise = fetch('/api/camden/sheriff-outcomes', { headers: { 'X-Auth-Token': authToken } })
+            camdenSheriffOutcomesPromise = fetch(API + '/sheriff-outcomes', { headers: { 'X-Auth-Token': authToken } })
                 .then(r => r.ok ? r.json() : {})
                 .then(d => d.byInstrument || {})
                 .catch(e => { console.warn('Unable to load sheriff outcomes:', e.message); return {}; });
@@ -2979,7 +3009,7 @@
 
             camdenSheriffAddressKeysPromise = (async () => {
                 try {
-                    const r = await fetch('/api/properties?county=Camden', {
+                    const r = await fetch('/api/properties?county=' + encodeURIComponent(COUNTY.sheriffCounty), {
                         headers: { 'X-Auth-Token': authToken }
                     });
                     const data = await r.json();
@@ -3493,7 +3523,7 @@
             enrichBtn.innerHTML = testMode ? 'Testing...' : 'Resolving addresses... (~45 sec)';
 
             try {
-                const r = await fetch('/api/camden/enrich', {
+                const r = await fetch(API + '/enrich', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ testMode })
@@ -3505,7 +3535,7 @@
 
                 // Poll for completion
                 const check = async () => {
-                    const sr = await fetch('/api/camden/enrich/status', { headers: { 'X-Auth-Token': authToken } });
+                    const sr = await fetch(API + '/enrich/status', { headers: { 'X-Auth-Token': authToken } });
                     const status = await sr.json();
                     if (status.inProgress) {
                         setTimeout(check, 3000);
@@ -3535,7 +3565,7 @@ function resetButtons() {
 
 function buildCourtStatusCommand(testMode = false, mode = 'default', resume = false) {
     const serverUrl = window.location.origin;
-    let scriptUrl = `${serverUrl}/api/camden/court-status-script?token=${encodeURIComponent(authToken)}${testMode ? '&test=true' : ''}`;
+    let scriptUrl = `${serverUrl}${API}/court-status-script?token=${encodeURIComponent(authToken)}${testMode ? '&test=true' : ''}`;
     if (mode !== 'default') {
         scriptUrl += `&mode=${encodeURIComponent(mode)}&resume=${resume ? 'true' : 'false'}`;
     }
@@ -3630,8 +3660,8 @@ function copyCourtCmd() {
         if (btn) { btn.textContent = 'Copied!'; setTimeout(() => btn.textContent = 'Copy', 2000); }
     });
 }
-        function exportCSV() { window.open('/api/camden/export/csv?token=' + encodeURIComponent(authToken), '_blank'); }
-        function exportOpenAddresses() { window.open('/api/camden/export/open-addresses?token=' + encodeURIComponent(authToken), '_blank'); }
+        function exportCSV() { window.open(API + '/export/csv?token=' + encodeURIComponent(authToken), '_blank'); }
+        function exportOpenAddresses() { window.open(API + '/export/open-addresses?token=' + encodeURIComponent(authToken), '_blank'); }
 
         function truncate(str, len) {
             if (!str) return '';
@@ -3655,7 +3685,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             if (!address || !address.trim()) return;
 
             try {
-                const r = await fetch('/api/camden/manual-address', {
+                const r = await fetch(API + '/manual-address', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber, address: address.trim().toUpperCase() })
@@ -3754,6 +3784,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         // Coming back from the log tab: pick up anything added or removed there.
         document.addEventListener('visibilitychange', () => { if (!document.hidden && logIndex) loadLogIndex(); });
         function logButtonHtml(inst, address) {
+            if (!COUNTY.hasLog) return '';
             const hit = logIndex && logIndex[inst];
             return `<button type="button" class="log-btn${hit ? ' in-log' : ''}" data-log-for="${inst}" data-addr="${escHtml(address || '')}" onclick="logCase(this)" title="${hit ? 'Open this property in the Camden Log' : 'Add this property to the Camden Log'}">${hit ? 'In Log ↗' : '+ Log'}</button>`;
         }
@@ -3774,6 +3805,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             });
         }
         function loadLogIndex() {
+            if (!COUNTY.hasLog) return Promise.resolve();
             if (logIndexLoading) return logIndexLoading;
             logIndexLoading = fetch('/api/camden/log/case-index', { headers: { 'X-Auth-Token': authToken } })
                 .then(r => r.ok ? r.json() : null)
@@ -3929,7 +3961,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         // Save the "Docs pulled" marker on the site and show it on the card.
         async function recordCourtDocs(item) {
             try {
-                const r = await fetch('/api/camden/court-docs', {
+                const r = await fetch(API + '/court-docs', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber: item.id, fileCount: item.fileCount, property: item.property })
@@ -3983,14 +4015,14 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             const cleanTag = (tag || '').trim().toUpperCase();
             if (!cleanTag) return;
             if (inputEl) inputEl.value = '';
-            if (cleanTag === 'PASS') { openPassModal(instrumentNumber); return; }
+            if (cleanTag === 'PASS' && COUNTY.hasLog) { openPassModal(instrumentNumber); return; }
             const container = document.querySelector(`[data-tags-for="${instrumentNumber}"]`);
             const currentTags = container ? JSON.parse(container.getAttribute('data-current-tags') || '[]') : [];
             if (currentTags.includes(cleanTag)) return;
             const newTags = [...currentTags, cleanTag];
             renderTagPills(instrumentNumber, newTags);
             try {
-                const r = await fetch('/api/camden/tag', {
+                const r = await fetch(API + '/tag', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber, tag: cleanTag, action: 'add' })
@@ -4079,7 +4111,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             const newTags = currentTags.filter(t => t !== tag);
             renderTagPills(instrumentNumber, newTags);
             try {
-                const r = await fetch('/api/camden/tag', {
+                const r = await fetch(API + '/tag', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber, tag, action: 'remove' })
@@ -4098,7 +4130,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
 
         async function saveNotes(instrumentNumber, notes) {
             try {
-                const r = await fetch('/api/camden/notes', {
+                const r = await fetch(API + '/notes', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber, notes })

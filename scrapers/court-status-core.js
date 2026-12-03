@@ -139,7 +139,8 @@
       const row = rows[i];
       let score = 0;
 
-      if ((row.venue || '').toUpperCase().includes('CAMDEN')) score += 3;
+      // The county whose cases are being checked (CAMDEN unless the page / script says otherwise).
+      if ((row.venue || '').toUpperCase().includes(String(globalThis.__CSC_VENUE__ || 'CAMDEN').toUpperCase())) score += 3;
       if (pKey && (row.caption || '').toUpperCase().includes(pKey)) score += 2;
       if (!isWithinDateWindow(csvDate, row.date, windowDays)) continue;
       score += dateProximity(csvDate, row.date, windowDays) * 2;

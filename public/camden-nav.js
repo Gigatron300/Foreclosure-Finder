@@ -133,7 +133,10 @@
 // the Camden search page in a new tab, then moves that tab to the detail page once
 // the session cookie is set.
 (function () {
-    var SEARCH = 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=1';
+    // CivilView county: Burlington (3) on the Burlington pages, otherwise Camden (1).
+    var BURLINGTON = location.pathname.indexOf('/burlington') === 0;
+    var SEARCH = 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=' + (BURLINGTON ? 3 : 1);
+    var TAB = BURLINGTON ? 'civilview-burlington' : 'civilview-camden';
     document.addEventListener('click', function (e) {
         if (e.button !== 0 || !e.target.closest) return;
         var a = e.target.closest('a[href*="salesweb.civilview.com/Sales/SaleDetails"]');
@@ -144,8 +147,8 @@
         // detail page lands in the same tab that just opened the search page.
         // (Clearing w.opener would stop this page from steering that tab.)
         var href = a.href;
-        var w = window.open(SEARCH, 'civilview-camden');
+        var w = window.open(SEARCH, TAB);
         if (!w) { window.location.href = href; return; } // popup blocked: use this tab
-        setTimeout(function () { window.open(href, 'civilview-camden'); }, 3000);
+        setTimeout(function () { window.open(href, TAB); }, 3000);
     }, true);
 })();

@@ -1157,7 +1157,7 @@
                 <div class="title-group">
                     <h1>Sheriff Sales Finder</h1>
                     <p class="subtitle">Live data from sheriff sale listings</p>
-                    <p class="page-tag">Camden + Montgomery County</p>
+                    <p class="page-tag">Camden, Burlington + Montgomery County</p>
                 </div>
                 <nav class="nav-links">
                     <a href="/" data-tab="sheriff" class="active">Sheriff Sales</a>
@@ -1167,6 +1167,8 @@
                     <a href="/camden.html" data-tab="camden">Camden Pipeline</a>
                     <a href="/camden-track" data-tab="camden">Camden Track</a>
                     <a href="/camden-log.html" data-tab="camden">Camden Log</a>
+                    <a href="/burlington.html" data-tab="burlington">Burlington Pipeline</a>
+                    <a href="/burlington-track" data-tab="burlington">Burlington Track</a>
                 </nav>
             </div>
         </header>
@@ -1215,6 +1217,7 @@
                     <select id="countyFilter">
                         <option value="">All Counties</option>
                         <option value="Camden">Camden County, NJ</option>
+                        <option value="Burlington">Burlington County, NJ</option>
                         <option value="Montgomery">Montgomery County, PA</option>
                     </select>
                 </div>
@@ -1744,6 +1747,7 @@
         function getCountySearchUrl(county) {
             const countyUrls = {
                 'Camden': 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=1',
+                'Burlington': 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=3',
                 'Montgomery': 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=23'
             };
             return countyUrls[county] || 'https://salesweb.civilview.com/';

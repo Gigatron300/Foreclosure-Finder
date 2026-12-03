@@ -30,6 +30,14 @@ const CONFIG = {
       skipKnownDetailFetches: true
     },
     {
+      id: 3,
+      name: 'Burlington',
+      state: 'NJ',
+      searchUrl: 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=3',
+      // Same detail-page budget as Camden until we know how Burlington's CivilView behaves.
+      skipKnownDetailFetches: true
+    },
+    {
       id: 23,
       name: 'Montgomery',
       state: 'PA',

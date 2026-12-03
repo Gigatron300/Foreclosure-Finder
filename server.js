@@ -19,7 +19,7 @@ const { defendantKey, ownerDefendantKey } = require('./scrapers/defendant-key');
 const camdenCoords = require('./scrapers/camden-coords');
 const recorderParcelKey = montcoRecorder.parcelKey;
 const readRecorderCache = () => montcoRecorder.readCache();
-const { parseCSVLine, parseCamdenCSV, enrichCamdenCases, scoreCamdenCase, classifyDefendant, classifyCourtCaseType, classifyPlaintiff } = require('./scrapers/camden-enrichment');
+const { parseCSVLine, parseCamdenCSV, parseBurlingtonCSV, enrichCamdenCases, scoreCamdenCase, classifyDefendant, classifyCourtCaseType, classifyPlaintiff } = require('./scrapers/camden-enrichment');
 const { containsWholeWords, shouldSkipCourtSearchName } = require('./scrapers/search-skip-rules');
 const {
   CamdenLogStore, STAGES: CAMDEN_LOG_STAGES, STAGE_NAMES: CAMDEN_LOG_STAGE_NAMES,
@@ -72,6 +72,38 @@ const CAMDEN_ANNOTATIONS_FILE = path.join(CONFIG.outputDir, 'camden-annotations.
 // Persistent enrichment cache keyed by parcel (town|block|lot), NOT by instrumentNumber.
 // Survives any CSV upload order so resolved addresses are never lost or re-resolved.
 const CAMDEN_ENRICH_CACHE_FILE = path.join(CONFIG.outputDir, 'camden-enrichment-cache.json');
+
+// Lis pendens pipelines that share the Camden code: same routes under
+// /api/<county>, same page (/<county>.html), same Tampermonkey court search.
+// Only Camden has the team log (Camden Log), so log hooks are skipped elsewhere.
+const PIPELINE_COUNTIES = {
+  camden: {
+    key: 'camden', label: 'Camden', hasLog: true, parseCSV: parseCamdenCSV,
+    csvFile: CAMDEN_CSV_FILE,
+    dataFile: CAMDEN_DATA_FILE,
+    refreshBatchFile: CAMDEN_COURT_REFRESH_BATCH_FILE,
+    annotationsFile: CAMDEN_ANNOTATIONS_FILE,
+    enrichCacheFile: CAMDEN_ENRICH_CACHE_FILE,
+    coordsFile: CAMDEN_COORDS_FILE,
+    enrich: { running: false, last: null }
+  },
+  burlington: {
+    key: 'burlington', label: 'Burlington', hasLog: false, parseCSV: parseBurlingtonCSV,
+    csvFile: path.join(CONFIG.outputDir, 'burlington-lis-pendens.csv'),
+    dataFile: path.join(CONFIG.outputDir, 'burlington-pipeline.json'),
+    refreshBatchFile: path.join(CONFIG.outputDir, 'burlington-court-refresh-batch.json'),
+    annotationsFile: path.join(CONFIG.outputDir, 'burlington-annotations.json'),
+    enrichCacheFile: path.join(CONFIG.outputDir, 'burlington-enrichment-cache.json'),
+    coordsFile: path.join(CONFIG.outputDir, 'burlington-coords.json'),
+    enrich: { running: false, last: null }
+  }
+};
+const CAMDEN = PIPELINE_COUNTIES.camden;
+// Route prefix matching every pipeline county; handlers read it with countyOf(req).
+const COUNTY_API = '/api/:county(camden|burlington)';
+function countyOf(req) {
+  return PIPELINE_COUNTIES[String((req.params && req.params.county) || 'camden').toLowerCase()] || CAMDEN;
+}
 const STREETVIEW_CACHE_DIR = path.join(CONFIG.outputDir, 'streetview-cache');
 const STREETVIEW_CACHE_MAX_FILES = parseInt(process.env.STREETVIEW_CACHE_MAX_FILES || '8000', 10);
 // Street View imagery rarely changes, so a year keeps Google to about one paid request per property.
@@ -246,13 +278,13 @@ function summarizeCourtRefreshBatch(batch) {
   };
 }
 
-async function loadCourtRefreshBatch() {
-  return readJsonFileSafe(CAMDEN_COURT_REFRESH_BATCH_FILE, null);
+async function loadCourtRefreshBatch(county = CAMDEN) {
+  return readJsonFileSafe(county.refreshBatchFile, null);
 }
 
-async function saveCourtRefreshBatch(batch) {
+async function saveCourtRefreshBatch(batch, county = CAMDEN) {
   await ensureDataDir();
-  await fs.writeFile(CAMDEN_COURT_REFRESH_BATCH_FILE, JSON.stringify(batch, null, 2));
+  await fs.writeFile(county.refreshBatchFile, JSON.stringify(batch, null, 2));
 }
 
 function buildCourtRefreshBatch(cases, { testMode = false } = {}) {
@@ -272,8 +304,8 @@ function buildCourtRefreshBatch(cases, { testMode = false } = {}) {
   };
 }
 
-async function markCourtRefreshBatchProgress(batchId, instrumentNumber, status = '') {
-  const batch = await loadCourtRefreshBatch();
+async function markCourtRefreshBatchProgress(batchId, instrumentNumber, status = '', county = CAMDEN) {
+  const batch = await loadCourtRefreshBatch(county);
   if (!batch || batch.status !== 'running' || batch.batchId !== batchId) {
     return null;
   }
@@ -300,13 +332,13 @@ async function markCourtRefreshBatchProgress(batchId, instrumentNumber, status =
     batch.currentInstrumentNumber = remaining[0].instrumentNumber;
   }
 
-  await saveCourtRefreshBatch(batch);
+  await saveCourtRefreshBatch(batch, county);
   return batch;
 }
 
 // Tabs a password can open, or null when it isn't a site password at all.
 function tabsFor(token) {
-  if (token && token === SITE_PASSWORD) return ['sheriff', 'montco', 'camden'];
+  if (token && token === SITE_PASSWORD) return ['sheriff', 'montco', 'camden', 'burlington'];
   if (PARTNER_PASSWORD && token === PARTNER_PASSWORD) return ['sheriff', 'montco'];
   return null;
 }
@@ -346,13 +378,15 @@ function isAuthorized(req) {
 
 // Every Camden endpoint sits behind this, so a password without the Camden tab
 // gets a 403 here whichever Camden route it tries.
-app.use('/api/camden', (req, res, next) => {
-  if (req.method === 'OPTIONS') return next();
-  const tabs = tabsFor(req.headers['x-auth-token'] || req.query.token);
-  if (!tabs) return res.status(401).json({ error: 'Unauthorized' });
-  if (!tabs.includes('camden')) return res.status(403).json({ error: 'No access to the Camden Pipeline' });
-  next();
-});
+for (const county of Object.values(PIPELINE_COUNTIES)) {
+  app.use('/api/' + county.key, (req, res, next) => {
+    if (req.method === 'OPTIONS') return next();
+    const tabs = tabsFor(req.headers['x-auth-token'] || req.query.token);
+    if (!tabs) return res.status(401).json({ error: 'Unauthorized' });
+    if (!tabs.includes(county.key)) return res.status(403).json({ error: `No access to the ${county.label} Pipeline` });
+    next();
+  });
+}
 
 // MontCo court-data upload, the court session, scraping and data-maintenance actions
 // stay with the site password. (Prefix match: '/api/pipeline/scrape' also covers
@@ -529,6 +563,11 @@ app.get('/montco-track', (req, res) => {
 // Camden Track: the Camden page in a stripped-down mode showing only cards tagged TRACK.
 // Same page, so cards stay identical; its data comes from /api/camden (site password only).
 app.get('/camden-track', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'camden.html'));
+});
+
+// Burlington Pipeline / Track: the Camden page again; it reads the county from the URL.
+app.get(['/burlington.html', '/burlington-track'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'camden.html'));
 });
 
@@ -1624,9 +1663,9 @@ app.get('/api/pipeline/export/xlsx', async (req, res) => {
 
 // ============== CAMDEN COUNTY PIPELINE API ==============
 
-async function readAnnotations() {
+async function readAnnotations(county = CAMDEN) {
   try {
-    const raw = await fs.readFile(CAMDEN_ANNOTATIONS_FILE, 'utf8');
+    const raw = await fs.readFile(county.annotationsFile, 'utf8');
     return JSON.parse(raw);
   } catch (e) {
     if (e.code === 'ENOENT') return {}; // File doesn't exist yet, that's fine
@@ -1635,12 +1674,12 @@ async function readAnnotations() {
   }
 }
 
-async function writeAnnotations(annotations) {
+async function writeAnnotations(annotations, county = CAMDEN) {
   await ensureDataDir();
   // Write to temp file first, then rename atomically to avoid corruption on partial writes
-  const tmp = CAMDEN_ANNOTATIONS_FILE + '.tmp';
+  const tmp = county.annotationsFile + '.tmp';
   await fs.writeFile(tmp, JSON.stringify(annotations, null, 2));
-  await fs.rename(tmp, CAMDEN_ANNOTATIONS_FILE);
+  await fs.rename(tmp, county.annotationsFile);
 }
 
 function pushScoreHistory(caseObj, annotations) {
@@ -1674,20 +1713,20 @@ function camdenParcelKey(c) {
   return `${town}|${block}|${lot}`;
 }
 
-async function readEnrichCache() {
-  return readJsonFileSafe(CAMDEN_ENRICH_CACHE_FILE, {});
+async function readEnrichCache(county = CAMDEN) {
+  return readJsonFileSafe(county.enrichCacheFile, {});
 }
 
-async function writeEnrichCache(cache) {
+async function writeEnrichCache(cache, county = CAMDEN) {
   await ensureDataDir();
-  const tmp = CAMDEN_ENRICH_CACHE_FILE + '.tmp';
+  const tmp = county.enrichCacheFile + '.tmp';
   await fs.writeFile(tmp, JSON.stringify(cache, null, 2));
-  await fs.rename(tmp, CAMDEN_ENRICH_CACHE_FILE);
+  await fs.rename(tmp, county.enrichCacheFile);
 }
 
 // Store each resolved case's enrichment into the cache, keyed by parcel. Deduped: one entry per parcel.
-async function updateEnrichCache(cases) {
-  const cache = await readEnrichCache();
+async function updateEnrichCache(cases, county = CAMDEN) {
+  const cache = await readEnrichCache(county);
   let changed = false;
   for (const c of cases || []) {
     if (!c.propertyAddress) continue; // only cache successfully-resolved parcels
@@ -1700,7 +1739,7 @@ async function updateEnrichCache(cases) {
     cache[key] = entry;
     changed = true;
   }
-  if (changed) await writeEnrichCache(cache);
+  if (changed) await writeEnrichCache(cache, county);
   return cache;
 }
 
@@ -1722,12 +1761,13 @@ function restoreFromEnrichCache(cases, cache) {
   return restored;
 }
 
-app.post('/api/camden/manual-address', checkAuth, async (req, res) => {
+app.post(COUNTY_API + '/manual-address', checkAuth, async (req, res) => {
+  const county = countyOf(req);
     try {
       const { instrumentNumber, address } = req.body;
       if (!instrumentNumber || !address) return res.status(400).json({ error: 'Missing fields' });
 
-      const raw = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+      const raw = await fs.readFile(county.dataFile, 'utf8');
       const data = JSON.parse(raw);
 
       const found = data.cases.find(c => c.instrumentNumber === instrumentNumber);
@@ -1736,30 +1776,31 @@ app.post('/api/camden/manual-address', checkAuth, async (req, res) => {
       found.propertyAddress = address;
       found.enrichmentSource = 'Manual entry';
       found.enrichedAt = new Date().toISOString();
-      const annForAddr = await readAnnotations();
+      const annForAddr = await readAnnotations(county);
       pushScoreHistory(found, annForAddr);
       Object.assign(found, scoreCamdenCase(found));
 
-      await fs.writeFile(CAMDEN_DATA_FILE, JSON.stringify(data, null, 2));
-      await writeAnnotations(annForAddr);
-      await updateEnrichCache([found]);
+      await fs.writeFile(county.dataFile, JSON.stringify(data, null, 2));
+      await writeAnnotations(annForAddr, county);
+      await updateEnrichCache([found], county);
       res.json({ success: true });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
   });
 
-app.post('/api/camden/tag', checkAuth, async (req, res) => {
+app.post(COUNTY_API + '/tag', checkAuth, async (req, res) => {
+  const county = countyOf(req);
   try {
     const { instrumentNumber, tag, action } = req.body;
     if (!instrumentNumber || !tag) return res.status(400).json({ error: 'Missing fields' });
-    if (action !== 'remove' && ['PURSUE', 'PASS'].includes(String(tag).toUpperCase())) {
+    if (county.hasLog && action !== 'remove' && ['PURSUE', 'PASS'].includes(String(tag).toUpperCase())) {
       return res.status(400).json({ error: 'Pursue is set in the Camden Log. Use "+ Log" on the card, then move it there. (Type PASS to pass it straight into the log.)' });
     }
-    if (String(tag).toUpperCase() === 'TRACK' && await camdenLogPropertyLinked(instrumentNumber)) {
+    if (county.hasLog && String(tag).toUpperCase() === 'TRACK' && await camdenLogPropertyLinked(instrumentNumber)) {
       return res.status(400).json({ error: 'This property is in the Camden Log, so TRACK follows its table there (Continue to Track).' });
     }
-    const annotations = await readAnnotations();
+    const annotations = await readAnnotations(county);
     if (!annotations[instrumentNumber]) annotations[instrumentNumber] = {};
     // Migrate old single userTag to array
     let tags = Array.isArray(annotations[instrumentNumber].userTags)
@@ -1772,21 +1813,22 @@ app.post('/api/camden/tag', checkAuth, async (req, res) => {
       if (!tags.includes(tag)) tags.push(tag);
     }
     annotations[instrumentNumber].userTags = tags;
-    await writeAnnotations(annotations);
+    await writeAnnotations(annotations, county);
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-app.post('/api/camden/notes', checkAuth, async (req, res) => {
+app.post(COUNTY_API + '/notes', checkAuth, async (req, res) => {
+  const county = countyOf(req);
   try {
     const { instrumentNumber, notes } = req.body;
     if (!instrumentNumber) return res.status(400).json({ error: 'Missing instrumentNumber' });
-    const annotations = await readAnnotations();
+    const annotations = await readAnnotations(county);
     if (!annotations[instrumentNumber]) annotations[instrumentNumber] = {};
     annotations[instrumentNumber].userNotes = notes || '';
-    await writeAnnotations(annotations);
+    await writeAnnotations(annotations, county);
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -1795,11 +1837,12 @@ app.post('/api/camden/notes', checkAuth, async (req, res) => {
 
 // Record that a case's court filings were pulled into the PROPERTIES folder by the Court
 // Docs Helper (which runs on the owner's PC; the page relays its result here).
-app.post('/api/camden/court-docs', checkAuth, async (req, res) => {
+app.post(COUNTY_API + '/court-docs', checkAuth, async (req, res) => {
+  const county = countyOf(req);
   try {
     const { instrumentNumber, fileCount, property } = req.body || {};
     if (!instrumentNumber) return res.status(400).json({ error: 'Missing instrumentNumber' });
-    const annotations = await readAnnotations();
+    const annotations = await readAnnotations(county);
     if (!annotations[instrumentNumber]) annotations[instrumentNumber] = {};
     const courtDocs = {
       pulledAt: new Date().toISOString(),
@@ -1812,10 +1855,10 @@ app.post('/api/camden/court-docs', checkAuth, async (req, res) => {
     // after a deep dive; a later pull puts it back.
     const tags = Array.isArray(ann.userTags) ? [...ann.userTags] : (ann.userTag ? [ann.userTag] : []);
     delete ann.userTag;
-    const inLog = await camdenLogPropertyLinked(instrumentNumber);
+    const inLog = county.hasLog && await camdenLogPropertyLinked(instrumentNumber);
     if (!inLog && !tags.includes('DOCS PULLED')) tags.push('DOCS PULLED');
     ann.userTags = tags;
-    await writeAnnotations(annotations);
+    await writeAnnotations(annotations, county);
     res.json({ success: true, courtDocs, userTags: tags });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -1823,7 +1866,8 @@ app.post('/api/camden/court-docs', checkAuth, async (req, res) => {
 });
 
 // Upload Camden County CSV
-app.post('/api/camden/upload-csv', checkAuth, async (req, res) => {
+app.post(COUNTY_API + '/upload-csv', checkAuth, async (req, res) => {
+  const county = countyOf(req);
   try {
     const { csvData, filename } = req.body;
     if (!csvData) return res.status(400).json({ error: 'No CSV data provided' });
@@ -1831,21 +1875,21 @@ app.post('/api/camden/upload-csv', checkAuth, async (req, res) => {
     // Parse and validate
     let parsed;
     try {
-      parsed = parseCamdenCSV(csvData);
+      parsed = county.parseCSV(csvData);
     } catch (e) {
       return res.status(400).json({ error: `CSV parsing error: ${e.message}` });
     }
 
     // Save raw CSV
     await ensureDataDir();
-    await fs.writeFile(CAMDEN_CSV_FILE, csvData, 'utf8');
+    await fs.writeFile(county.csvFile, csvData, 'utf8');
 
     // Merge court status + enrichment data from existing file for cases that already exist
-    const existingData = await readJsonFileSafe(CAMDEN_DATA_FILE, null);
+    const existingData = await readJsonFileSafe(county.dataFile, null);
     if (existingData && Array.isArray(existingData.cases)) {
       // Capture any already-resolved parcels from the live file into the persistent
       // cache before we overwrite it — protects work done before this cache existed.
-      await updateEnrichCache(existingData.cases);
+      await updateEnrichCache(existingData.cases, county);
       const existingByInstrument = new Map(existingData.cases.map(c => [c.instrumentNumber, c]));
       const importMeta = parsed.importMetadata || {};
       const hasCourtStatusColumn = importMeta.hasCourtStatusColumn === true;
@@ -1892,34 +1936,36 @@ app.post('/api/camden/upload-csv', checkAuth, async (req, res) => {
     // Restore resolved addresses from the persistent parcel cache. This is keyed by
     // parcel (town|block|lot), so it works no matter which CSV was uploaded last —
     // unlike the instrumentNumber merge above, which only covers the previous CSV.
-    const enrichCache = await readEnrichCache();
+    const enrichCache = await readEnrichCache(county);
     const restoredCount = restoreFromEnrichCache(parsed.cases, enrichCache);
     if (restoredCount > 0) {
       parsed.cases = parsed.cases.map(c => (c.propertyAddress ? scoreCamdenCase(c) : c));
     }
 
     // Save parsed JSON
-    await fs.writeFile(CAMDEN_DATA_FILE, JSON.stringify(parsed, null, 2));
+    await fs.writeFile(county.dataFile, JSON.stringify(parsed, null, 2));
 
     res.json({
       success: true,
-      filename: filename || 'camden-lis-pendens.csv',
+      filename: filename || `${county.key}-lis-pendens.csv`,
       totalRows: parsed.totalRows,
       uniqueCases: parsed.totalCases,
       addressesRestoredFromCache: restoredCount,
+      droppedGovernmentRows: (parsed.importMetadata || {}).droppedGovernmentRows || 0,
       summary: parsed.summary
     });
   } catch (error) {
-    console.error('Camden CSV upload error:', error);
+    console.error(`${county.label} CSV upload error:`, error);
     res.status(500).json({ error: error.message });
   }
 });
 
 // Check Camden CSV status
-app.get('/api/camden/csv-status', checkAuth, async (req, res) => {
+app.get(COUNTY_API + '/csv-status', checkAuth, async (req, res) => {
+  const county = countyOf(req);
   try {
-    const stats = await fs.stat(CAMDEN_DATA_FILE);
-    const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+    const stats = await fs.stat(county.dataFile);
+    const content = await fs.readFile(county.dataFile, 'utf8');
     const data = JSON.parse(content);
     res.json({
       exists: true,
@@ -1935,22 +1981,24 @@ app.get('/api/camden/csv-status', checkAuth, async (req, res) => {
 
 // Get Camden pipeline data
 // Map coordinates for the Camden cards, keyed by instrument number (see coordsHandler).
-app.get('/api/camden/coords', checkAuth, coordsHandler({
-  label: 'camden',
-  dataFile: CAMDEN_DATA_FILE,
-  cacheFile: CAMDEN_COORDS_FILE,
+const countyCoordsHandlers = Object.fromEntries(Object.values(PIPELINE_COUNTIES).map(cfg => [cfg.key, coordsHandler({
+  label: cfg.key,
+  dataFile: cfg.dataFile,
+  cacheFile: cfg.coordsFile,
   lookup: camdenCoords,
   idOf: c => c.instrumentNumber
-}));
+})]));
+app.get(COUNTY_API + '/coords', checkAuth, (req, res) => countyCoordsHandlers[countyOf(req).key](req, res));
 
-app.get('/api/camden', checkAuth, async (req, res) => {
+app.get(COUNTY_API, checkAuth, async (req, res) => {
+  const county = countyOf(req);
   try {
-    try { await cleanCamdenCardTagsOnce(); } catch (e) { console.warn('Camden card tag cleanup failed:', e.message); }
-    const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+    if (county.hasLog) { try { await cleanCamdenCardTagsOnce(); } catch (e) { console.warn('Camden card tag cleanup failed:', e.message); } }
+    const content = await fs.readFile(county.dataFile, 'utf8');
     const data = JSON.parse(content);
-    const annotations = await readAnnotations();
+    const annotations = await readAnnotations(county);
     let logIndex = {};
-    try { logIndex = await camdenLogCaseIndex(); } catch (e) { console.warn('Camden Log index failed:', e.message); }
+    if (county.hasLog) { try { logIndex = await camdenLogCaseIndex(); } catch (e) { console.warn('Camden Log index failed:', e.message); } }
     let cases = (data.cases || []).map(c => {
       const scored = scoreCamdenCase(c);
       const inLog = logIndex[c.instrumentNumber] || null;
@@ -2196,6 +2244,10 @@ app.get('/api/camden/sheriff-outcomes', async (req, res) => {
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
+});
+
+app.get('/api/burlington/sheriff-outcomes', (req, res) => {
+  res.json({ lastScan: null, lastSummary: null, scanning: false, records: [], byInstrument: {} });
 });
 
 app.post('/api/camden/sheriff-outcomes/scan', (req, res) => {
@@ -2684,40 +2736,39 @@ app.post('/api/camden/log/import', requireTracker, requireReviewer, async (req, 
 });
 
 // Enrich Camden data (resolve addresses)
-let isCamdenEnriching = false;
-let lastCamdenEnrichStatus = null;
 
-app.post('/api/camden/enrich', checkAuth, async (req, res) => {
-  if (isCamdenEnriching) {
-    return res.status(429).json({ error: 'Enrichment already in progress', status: lastCamdenEnrichStatus });
+app.post(COUNTY_API + '/enrich', checkAuth, async (req, res) => {
+  const county = countyOf(req);
+  if (county.enrich.running) {
+    return res.status(429).json({ error: 'Enrichment already in progress', status: county.enrich.last });
   }
 
   try {
-    await fs.access(CAMDEN_DATA_FILE);
+    await fs.access(county.dataFile);
   } catch (e) {
-    return res.status(400).json({ error: 'No Camden data found. Upload a CSV first.', needsCsv: true });
+    return res.status(400).json({ error: `No ${county.label} data found. Upload a CSV first.`, needsCsv: true });
   }
 
   const testMode = req.body.testMode === true;
   // Audit addresses stored by earlier runs instead of skipping them.
   const reverify = req.body.reverify === true;
-  isCamdenEnriching = true;
-  lastCamdenEnrichStatus = { started: new Date().toISOString(), status: 'running', testMode };
-  res.json({ message: testMode ? 'Test enrichment started (10 cases)' : 'Enrichment started', status: lastCamdenEnrichStatus });
+  county.enrich.running = true;
+  county.enrich.last = { started: new Date().toISOString(), status: 'running', testMode };
+  res.json({ message: testMode ? 'Test enrichment started (10 cases)' : 'Enrichment started', status: county.enrich.last });
 
   try {
-    const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+    const content = await fs.readFile(county.dataFile, 'utf8');
     let data = JSON.parse(content);
 
     data = await enrichCamdenCases(data, { testMode, testLimit: 10, reverify });
 
-    await fs.writeFile(CAMDEN_DATA_FILE, JSON.stringify(data, null, 2));
+    await fs.writeFile(county.dataFile, JSON.stringify(data, null, 2));
 
     // Persist resolved parcels to the cache so they survive future CSV uploads.
-    await updateEnrichCache(data.cases);
+    await updateEnrichCache(data.cases, county);
 
     const withAddress = data.cases.filter(c => c.propertyAddress).length;
-    lastCamdenEnrichStatus = {
+    county.enrich.last = {
       completed: new Date().toISOString(),
       status: 'completed',
       totalCases: data.totalCases,
@@ -2726,15 +2777,16 @@ app.post('/api/camden/enrich', checkAuth, async (req, res) => {
       testMode
     };
   } catch (error) {
-    lastCamdenEnrichStatus = { completed: new Date().toISOString(), status: 'error', error: error.message };
-    console.error('Camden enrichment error:', error);
+    county.enrich.last = { completed: new Date().toISOString(), status: 'error', error: error.message };
+    console.error(`${county.label} enrichment error:`, error);
   } finally {
-    isCamdenEnriching = false;
+    county.enrich.running = false;
   }
 });
 
-app.get('/api/camden/enrich/status', checkAuth, (req, res) => {
-  res.json({ inProgress: isCamdenEnriching, lastStatus: lastCamdenEnrichStatus });
+app.get(COUNTY_API + '/enrich/status', checkAuth, (req, res) => {
+  const county = countyOf(req);
+  res.json({ inProgress: county.enrich.running, lastStatus: county.enrich.last });
 });
 
 // ============== NJ COURTS STATUS (BROWSER-BASED) ==============
@@ -2745,11 +2797,12 @@ app.get('/api/camden/enrich/status', checkAuth, (req, res) => {
 
 // ============================================================
 // ADD THIS TO server.js - right before the existing
-// app.get('/api/camden/court-status-script' ...) endpoint
+// app.get(COUNTY_API + '/court-status-script' ...) endpoint
 // ============================================================
 
 // Refresh-mode batch loader for OPEN cases with docket numbers.
-app.get('/api/camden/court-status-cases', async (req, res, next) => {
+app.get(COUNTY_API + '/court-status-cases', async (req, res, next) => {
+  const county = countyOf(req);
   const mode = (req.query.mode || 'default').toString().toLowerCase();
   if (mode !== 'refresh') return next();
 
@@ -2761,14 +2814,14 @@ app.get('/api/camden/court-status-cases', async (req, res, next) => {
   }
 
   try {
-    const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+    const content = await fs.readFile(county.dataFile, 'utf8');
     const data = JSON.parse(content);
     const testMode = req.query.test === 'true';
     const resume = req.query.resume === 'true';
 
     let batch;
     if (resume) {
-      batch = await loadCourtRefreshBatch();
+      batch = await loadCourtRefreshBatch(county);
       if (!batch || batch.status !== 'running') {
         return res.json({
           mode,
@@ -2785,11 +2838,11 @@ app.get('/api/camden/court-status-cases', async (req, res, next) => {
       }
     } else {
       batch = buildCourtRefreshBatch(getCamdenOpenRefreshCases(data, { testMode }), { testMode });
-      await saveCourtRefreshBatch(batch);
+      await saveCourtRefreshBatch(batch, county);
     }
 
     const cases = getRemainingBatchCases(batch);
-    console.log(`Serving ${cases.length} Camden refresh cases (${resume ? 'resume' : 'new batch'}${testMode ? ', test mode' : ''})`);
+    console.log(`Serving ${cases.length} ${county.label} refresh cases (${resume ? 'resume' : 'new batch'}${testMode ? ', test mode' : ''})`);
     res.json({
       mode,
       resume,
@@ -2805,7 +2858,8 @@ app.get('/api/camden/court-status-cases', async (req, res, next) => {
   }
 });
 
-app.get('/api/camden/court-status-refresh/state', async (req, res) => {
+app.get(COUNTY_API + '/court-status-refresh/state', async (req, res) => {
+  const county = countyOf(req);
   res.setHeader('Access-Control-Allow-Origin', '*');
 
   const token = req.query.token || req.headers['x-auth-token'];
@@ -2814,14 +2868,14 @@ app.get('/api/camden/court-status-refresh/state', async (req, res) => {
   }
 
   try {
-    const batch = await loadCourtRefreshBatch();
+    const batch = await loadCourtRefreshBatch(county);
     res.json({ batch: summarizeCourtRefreshBatch(batch) });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-app.get('/api/camden/court-search-config', (req, res) => {
+app.get(COUNTY_API + '/court-search-config', (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
 
   const token = req.query.token || req.headers['x-auth-token'];
@@ -2835,7 +2889,8 @@ app.get('/api/camden/court-search-config', (req, res) => {
 });
 
 // Serve cases that need court status lookup
-app.get('/api/camden/court-status-cases', async (req, res) => {
+app.get(COUNTY_API + '/court-status-cases', async (req, res) => {
+  const county = countyOf(req);
   // Allow CORS for bookmarklet running on NJ Courts domain
   res.setHeader('Access-Control-Allow-Origin', '*');
   
@@ -2845,7 +2900,7 @@ app.get('/api/camden/court-status-cases', async (req, res) => {
   }
 
   try {
-    const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+    const content = await fs.readFile(county.dataFile, 'utf8');
     const data = JSON.parse(content);
     const testMode = req.query.test === 'true';
     const blankOnly = req.query.blankOnly === 'true';
@@ -2856,7 +2911,7 @@ app.get('/api/camden/court-status-cases', async (req, res) => {
     const trackedOnly = req.query.tracked === 'true';
     let trackedSet = null;
     if (trackedOnly) {
-      const annotations = await readAnnotations();
+      const annotations = await readAnnotations(county);
       trackedSet = new Set(Object.entries(annotations)
         .filter(([, a]) => Array.isArray(a && a.userTags) && a.userTags.includes('TRACK'))
         .map(([instrumentNumber]) => instrumentNumber));
@@ -2888,7 +2943,7 @@ app.get('/api/camden/court-status-cases', async (req, res) => {
       cases = cases.slice(0, 10);
     }
 
-    console.log(`📋 Serving ${cases.length} cases for court status lookup${trackedOnly ? ' (tracked only)' : errorsOnly ? ' (errors only)' : blankOnly ? ' (blank court status only)' : ''}${testMode ? ' (TEST MODE)' : ''}`);
+    console.log(`📋 Serving ${cases.length} ${county.label} cases for court status lookup${trackedOnly ? ' (tracked only)' : errorsOnly ? ' (errors only)' : blankOnly ? ' (blank court status only)' : ''}${testMode ? ' (TEST MODE)' : ''}`);
     res.json(cases);
   } catch (error) {
     if (error.code === 'ENOENT') {
@@ -2900,7 +2955,7 @@ app.get('/api/camden/court-status-cases', async (req, res) => {
 });
 
 // Serve the bookmarklet script with config injected
-app.get('/api/camden/court-status-script', (req, res) => {
+app.get(COUNTY_API + '/court-status-script', (req, res) => {
   const token = req.query.token || '';
   const testMode = req.query.test === 'true';
   const runMode = (req.query.mode || 'default').toString().toLowerCase();
@@ -2922,7 +2977,11 @@ app.get('/api/camden/court-status-script', (req, res) => {
   script = script.replace(/__TEST_MODE__/g, testMode.toString());
   script = script.replace(/__RUN_MODE__/g, JSON.stringify(runMode));
   script = script.replace(/__RESUME_MODE__/g, resumeMode ? 'true' : 'false');
-  script = `globalThis.__CSC_SEARCH_SKIP_WHOLE_WORDS__ = ${JSON.stringify(containsWholeWords)};\n\n${coreScript}\n\n${script}`;
+  // The bookmarklet is written against /api/camden; point it at this county,
+  // and have the core prefer court rows from this county's venue.
+  const county = countyOf(req);
+  script = script.replace(/\/api\/camden\//g, `/api/${county.key}/`);
+  script = `globalThis.__CSC_SEARCH_SKIP_WHOLE_WORDS__ = ${JSON.stringify(containsWholeWords)};\nglobalThis.__CSC_VENUE__ = ${JSON.stringify(county.label.toUpperCase())};\n\n${coreScript}\n\n${script}`;
 
   res.setHeader('Content-Type', 'application/javascript');
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -2930,8 +2989,8 @@ app.get('/api/camden/court-status-script', (req, res) => {
 });
 
 // Receive individual case court status updates from the bookmarklet
-app.options('/api/camden/court-status-update', cors());
-app.post('/api/camden/court-status-update', cors({
+app.options(COUNTY_API + '/court-status-update', cors());
+app.post(COUNTY_API + '/court-status-update', cors({
   origin: '*',
   allowedHeaders: ['Content-Type', 'X-Auth-Token']
 }), (req, res, next) => {
@@ -2939,13 +2998,14 @@ app.post('/api/camden/court-status-update', cors({
   if (token === SITE_PASSWORD) next();
   else res.status(401).json({ error: 'Unauthorized' });
 }, async (req, res) => {
+  const county = countyOf(req);
   try {
     const { instrumentNumber, courtData } = req.body;
     if (!instrumentNumber || !courtData) {
       return res.status(400).json({ error: 'instrumentNumber and courtData required' });
     }
 
-    const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+    const content = await fs.readFile(county.dataFile, 'utf8');
     const data = JSON.parse(content);
 
     const caseIdx = data.cases.findIndex(c => c.instrumentNumber === instrumentNumber);
@@ -2988,11 +3048,11 @@ app.post('/api/camden/court-status-update', cors({
     }
 
     Object.assign(data.cases[caseIdx], mergedCourtData);
-    const annForCourt = await readAnnotations();
+    const annForCourt = await readAnnotations(county);
     pushScoreHistory(data.cases[caseIdx], annForCourt);
     data.cases[caseIdx] = scoreCamdenCase(data.cases[caseIdx]);
-    await fs.writeFile(CAMDEN_DATA_FILE, JSON.stringify(data, null, 2));
-    await writeAnnotations(annForCourt);
+    await fs.writeFile(county.dataFile, JSON.stringify(data, null, 2));
+    await writeAnnotations(annForCourt, county);
 
     console.log(`⚖️ ${instrumentNumber} → ${data.cases[caseIdx].courtStatus} (${mergedCourtData.courtDisposition || 'N/A'})`);
     res.json({ success: true, instrumentNumber, status: data.cases[caseIdx].courtStatus });
@@ -3004,14 +3064,15 @@ app.post('/api/camden/court-status-update', cors({
 
 // One-shot admin: bulk-close all late-stage tax lien cases.
 // Uses the exact same detection as the UI's isLateTaxLien() + getCaseStageContext().
-app.post('/api/camden/admin/close-late-stage-tax-liens', async (req, res) => {
+app.post(COUNTY_API + '/admin/close-late-stage-tax-liens', async (req, res) => {
+  const county = countyOf(req);
   const token = req.headers['x-auth-token'] || req.query.token;
   if (token !== SITE_PASSWORD) return res.status(401).json({ error: 'Unauthorized' });
 
   try {
-    const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+    const content = await fs.readFile(county.dataFile, 'utf8');
     const data = JSON.parse(content);
-    const ann = await readAnnotations();
+    const ann = await readAnnotations(county);
 
     let closed = 0;
     let skipped = 0;
@@ -3028,8 +3089,8 @@ app.post('/api/camden/admin/close-late-stage-tax-liens', async (req, res) => {
       return c;
     });
 
-    await fs.writeFile(CAMDEN_DATA_FILE, JSON.stringify(data, null, 2));
-    await writeAnnotations(ann);
+    await fs.writeFile(county.dataFile, JSON.stringify(data, null, 2));
+    await writeAnnotations(ann, county);
 
     console.log(`Bulk-closed ${closed} late-stage tax lien cases (${skipped} skipped)`);
     res.json({ success: true, closed, skipped });
@@ -3040,8 +3101,8 @@ app.post('/api/camden/admin/close-late-stage-tax-liens', async (req, res) => {
 });
 
 // Export Camden CSV — preserves original format, adds court status columns
-app.options('/api/camden/admin/reopen-court-status-by-docket', cors());
-app.post('/api/camden/admin/reopen-court-status-by-docket', cors({
+app.options(COUNTY_API + '/admin/reopen-court-status-by-docket', cors());
+app.post(COUNTY_API + '/admin/reopen-court-status-by-docket', cors({
   origin: '*',
   allowedHeaders: ['Content-Type', 'X-Auth-Token']
 }), (req, res, next) => {
@@ -3049,6 +3110,7 @@ app.post('/api/camden/admin/reopen-court-status-by-docket', cors({
   if (token === SITE_PASSWORD) next();
   else res.status(401).json({ error: 'Unauthorized' });
 }, async (req, res) => {
+  const county = countyOf(req);
   try {
     const rawDockets = Array.isArray(req.body?.dockets) ? req.body.dockets : [];
     const normalizedDockets = Array.from(new Set(rawDockets.map(normalizeCourtDocket).filter(Boolean)));
@@ -3062,9 +3124,9 @@ app.post('/api/camden/admin/reopen-court-status-by-docket', cors({
     }
 
     const notePrefix = String(req.body?.note || 'ADMIN_REOPENED:DOCKET_BATCH').trim() || 'ADMIN_REOPENED:DOCKET_BATCH';
-    const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+    const content = await fs.readFile(county.dataFile, 'utf8');
     const data = JSON.parse(content);
-    const ann = await readAnnotations();
+    const ann = await readAnnotations(county);
     const notFound = new Set(normalizedDockets);
     const updated = [];
 
@@ -3090,8 +3152,8 @@ app.post('/api/camden/admin/reopen-court-status-by-docket', cors({
       return c;
     });
 
-    await fs.writeFile(CAMDEN_DATA_FILE, JSON.stringify(data, null, 2));
-    await writeAnnotations(ann);
+    await fs.writeFile(county.dataFile, JSON.stringify(data, null, 2));
+    await writeAnnotations(ann, county);
 
     console.log(`Reopened ${updated.length} court-status cases by docket (${Array.from(notFound).length} not found)`);
     res.json({
@@ -3106,8 +3168,8 @@ app.post('/api/camden/admin/reopen-court-status-by-docket', cors({
   }
 });
 
-app.options('/api/camden/court-status-refresh/advance', cors());
-app.post('/api/camden/court-status-refresh/advance', cors({
+app.options(COUNTY_API + '/court-status-refresh/advance', cors());
+app.post(COUNTY_API + '/court-status-refresh/advance', cors({
   origin: '*',
   allowedHeaders: ['Content-Type', 'X-Auth-Token']
 }), (req, res, next) => {
@@ -3115,13 +3177,14 @@ app.post('/api/camden/court-status-refresh/advance', cors({
   if (token === SITE_PASSWORD) next();
   else res.status(401).json({ error: 'Unauthorized' });
 }, async (req, res) => {
+  const county = countyOf(req);
   try {
     const { batchId, instrumentNumber, status } = req.body || {};
     if (!batchId || !instrumentNumber) {
       return res.status(400).json({ error: 'batchId and instrumentNumber required' });
     }
 
-    const batch = await markCourtRefreshBatchProgress(batchId, instrumentNumber, status);
+    const batch = await markCourtRefreshBatchProgress(batchId, instrumentNumber, status, county);
     if (!batch) {
       return res.status(404).json({ error: 'Active batch not found or already completed' });
     }
@@ -3133,22 +3196,42 @@ app.post('/api/camden/court-status-refresh/advance', cors({
   }
 });
 
-app.get('/api/camden/export/csv', (req, res, next) => {
+app.get(COUNTY_API + '/export/csv', (req, res, next) => {
   const token = req.headers['x-auth-token'] || req.query.token;
   if (token === SITE_PASSWORD) next();
   else res.status(401).json({ error: 'Unauthorized' });
 }, async (req, res) => {
+  const county = countyOf(req);
+  // The rebuild below is for the Camden Clerk layout. Other counties export one
+  // row per case from the parsed data instead.
+  if (county !== CAMDEN) {
+    try {
+      const data = await readJsonFileSafe(county.dataFile, null);
+      if (!data) return res.status(404).json({ error: 'No CSV file found. Upload one first.' });
+      const headers = ['Instrument #', 'Recorded', 'Town', 'Block', 'Lot', 'Plaintiff', 'Defendants', 'Property Address',
+        'Assessed Value', 'Court Case Status', 'Docket Number'];
+      const rows = (data.cases || []).map(c => [
+        c.instrumentNumber, c.filingDate, c.town, c.block, c.lot, c.primaryPlaintiff,
+        (c.allDefendants || []).join('; '), c.propertyAddress, c.assessedValue, c.courtStatus, c.courtDocketNumber
+      ].map(toCSVField).join(','));
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename=${county.key}-lis-pendens.csv`);
+      return res.send([headers.map(toCSVField).join(','), ...rows].join('\n'));
+    } catch (error) {
+      return res.status(500).json({ error: error.message });
+    }
+  }
   try {
     let originalCsv;
     try {
-      originalCsv = await fs.readFile(CAMDEN_CSV_FILE, 'utf8');
+      originalCsv = await fs.readFile(county.csvFile, 'utf8');
     } catch (e) {
       return res.status(404).json({ error: 'No CSV file found. Upload one first.' });
     }
 
     let caseData = {};
     try {
-      const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+      const content = await fs.readFile(county.dataFile, 'utf8');
       const data = JSON.parse(content);
       (data.cases || []).forEach(c => {
         if (c.instrumentNumber) {
@@ -3228,20 +3311,21 @@ app.get('/api/camden/export/csv', (req, res, next) => {
 
     const csv = outputLines.join('\n');
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename=camden-lis-pendens.csv');
+    res.setHeader('Content-Disposition', `attachment; filename=${county.key}-lis-pendens.csv`);
     res.send(csv);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-app.get('/api/camden/export/open-addresses', (req, res, next) => {
+app.get(COUNTY_API + '/export/open-addresses', (req, res, next) => {
   const token = req.headers['x-auth-token'] || req.query.token;
   if (token === SITE_PASSWORD) next();
   else res.status(401).json({ error: 'Unauthorized' });
 }, async (req, res) => {
+  const county = countyOf(req);
   try {
-    const content = await fs.readFile(CAMDEN_DATA_FILE, 'utf8');
+    const content = await fs.readFile(county.dataFile, 'utf8');
     const data = JSON.parse(content);
     const cases = (data.cases || [])
       .map(scoreCamdenCase)
@@ -3259,7 +3343,7 @@ app.get('/api/camden/export/open-addresses', (req, res, next) => {
 
     const csv = [headers.map(toCSVField).join(','), ...rows].join('\n');
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename=camden-open-addresses.csv');
+    res.setHeader('Content-Disposition', `attachment; filename=${county.key}-open-addresses.csv`);
     res.send(csv);
   } catch (error) {
     res.status(500).json({ error: error.message });
