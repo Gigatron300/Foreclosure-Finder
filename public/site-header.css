@@ -1,0 +1,111 @@
+/* Compact site header, shared by every page. Loaded after each page's own
+   styles, so it wins over their (taller) header rules.
+   One thin line: small logo on the left, the tabs spread across the rest.
+   The big page title is dropped; the underlined tab says where you are. */
+
+header:has(.nav-links) {
+    padding: 4px 0 !important;
+    margin-bottom: 18px !important;
+}
+header:has(.nav-links) .header-inner {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 28px;
+    min-height: 0;
+}
+header:has(.nav-links) .logo-section { flex: 0 0 auto; }
+header:has(.nav-links) .logo-section img,
+header:has(.nav-links) .header-logo {
+    height: 32px !important;
+    width: auto;
+}
+header:has(.nav-links) .page-title-section,
+header:has(.nav-links) .page-title,
+header:has(.nav-links) .title-group {
+    display: none !important;
+}
+header:has(.nav-links) .nav-links {
+    flex: 1 1 auto;
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0 10px;
+}
+header:has(.nav-links) .nav-links a {
+    margin: 0 !important;
+    padding: 6px 0 4px;
+    font-size: 0.7rem;
+    letter-spacing: 0.6px;
+    white-space: nowrap;
+}
+/* The theme toggle that theme.js adds to the nav. */
+header:has(.nav-links) .nav-links button {
+    margin: 0 !important;
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+}
+
+/* County dropdowns (built by site-nav.js). */
+header:has(.nav-links) .nav-group { position: relative; }
+header:has(.nav-links) .nav-group-toggle {
+    margin: 0 !important;
+    width: auto !important;
+    height: auto !important;
+    padding: 6px 0 4px;
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    font: inherit;
+    font-weight: 500;
+    font-size: 0.7rem;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--ink-2, var(--text-secondary, #4A463F));
+    cursor: pointer;
+    transition: color 0.2s, border-color 0.2s;
+}
+header:has(.nav-links) .nav-caret { font-size: 0.6rem; margin-left: 3px; opacity: 0.7; }
+header:has(.nav-links) .nav-group:hover .nav-group-toggle,
+header:has(.nav-links) .nav-group.open .nav-group-toggle { color: var(--brand-gold-dark, var(--accent-dark, #8B6A1E)); }
+header:has(.nav-links) .nav-group.active .nav-group-toggle {
+    color: var(--brand-gold-dark, var(--accent-dark, #8B6A1E));
+    border-bottom-color: var(--brand-gold, var(--accent, #C9A14A));
+}
+header:has(.nav-links) .nav-menu {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1000;
+    min-width: 190px;
+    margin-top: 6px;
+    padding: 6px 0;
+    background: var(--surface, var(--bg-card, #fff));
+    border: 1px solid var(--border, #E5DDCB);
+    border-top: 2px solid var(--brand-gold, var(--accent, #C9A14A));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+/* A hover gap bridge so the menu doesn't close on the way down to it. */
+header:has(.nav-links) .nav-menu::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; height: 10px; }
+header:has(.nav-links) .nav-group:hover .nav-menu,
+header:has(.nav-links) .nav-group.open .nav-menu { display: block; }
+header:has(.nav-links) .nav-menu a {
+    display: block;
+    padding: 9px 18px !important;
+    border-bottom: 0 !important;
+    font-size: 0.7rem;
+}
+header:has(.nav-links) .nav-menu a:hover { background: var(--surface-2, var(--bg-secondary, #F7F3EA)); }
+header:has(.nav-links) .nav-menu a.active { color: var(--brand-gold-dark, var(--accent-dark, #8B6A1E)); font-weight: 600; }
+
+/* Narrow windows: let the tabs wrap under the logo instead of squeezing. */
+@media (max-width: 1150px) {
+    header:has(.nav-links) .header-inner { flex-wrap: wrap; gap: 4px 20px; }
+    header:has(.nav-links) .nav-links { flex-wrap: wrap; justify-content: flex-start; gap: 2px 18px; }
+}

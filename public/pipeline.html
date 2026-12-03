@@ -186,6 +186,12 @@
         }
         .upload-section p { color: var(--ink-2); margin-bottom: 15px; font-size: 0.9rem; line-height: 1.5; }
         .upload-section a { color: var(--brand-gold-dark); font-weight: 500; }
+        /* Upload Court Data: one compact row (title, source link, file button, status). */
+        #uploadSection { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 10px 18px; text-align: left; margin-bottom: 18px; }
+        #uploadSection h3 { font-size: 1rem; margin: 0; }
+        #uploadSection p { margin: 0; font-size: 0.75rem; }
+        #uploadSection .upload-label { padding: 6px 16px; font-size: 0.75rem; }
+        #uploadSection .csv-status { margin: 0 0 0 auto; padding: 5px 12px; }
         .upload-steps {
             text-align: left; max-width: 660px; margin: 0 auto 0.85rem;
             font-size: 0.85rem; line-height: 1.55; color: var(--ink-2);
@@ -1177,6 +1183,8 @@
             .upload-section { padding: 20px 16px; }
         }
     </style>
+    <link rel="stylesheet" href="/site-header.css">
+    <script src="/site-nav.js" defer></script>
 </head>
 <body>
     <div class="login-overlay" id="loginOverlay">

@@ -20,6 +20,14 @@ function extractDetailDataInPage() {
       const l = item.querySelector('.sale-detail-label');
       const v = item.querySelector('.sale-detail-value');
       if (l && v && l.textContent.toLowerCase().includes(lower)) {
+        // Addresses put the town on its own line ("27 OLIVIA WAY<br/>CHESTERFIELD NJ").
+        // Keep that break so street and town are not glued together.
+        if (lower === 'address') {
+          const lines = v.innerHTML.split(/<br\s*\/?>/i)
+            .map(part => { const d = document.createElement('div'); d.innerHTML = part; return d.textContent.trim().replace(/\s+/g, ' '); })
+            .filter(Boolean);
+          return lines.join('\n');
+        }
         return v.textContent.trim().replace(/\s+/g, ' ');
       }
     }
@@ -149,9 +157,152 @@ const KNOWN_CITIES = [
   'ABINGTON TOWNSHIP', 'BRYN ATHYN', 'ROCKLEDGE', 'WEST CONSHOHOCKEN'
 ];
 
-function parseAddress(fullAddress, defaultState = 'NJ') {
+// ============================================================
+// Burlington County
+// ------------------------------------------------------------
+// Addresses arrive as "STREET<br>TOWN NJ ZIP" on the detail page and as one
+// run of text on the listing page ("27 OLIVIA WAY CHESTERFIELD NJ 08515"),
+// sometimes with extras ("... TOWNSHIP OF EVESHAM, NEW JERSEY 08053 WITH
+// MAILING ADDRESS OF ... MARLTON (EVESHAM TWP) NJ 08053"). The town written is
+// often the USPS mailing name (MARLTON), so the legal municipality is taken
+// from the notice text instead: "LOCATED IN THE TOWNSHIP OF EVESHAM".
+// ============================================================
+const BURLINGTON_MUNICIPALITIES = [
+  'BASS RIVER TWP', 'BEVERLY CITY', 'BORDENTOWN CITY', 'BORDENTOWN TWP', 'BURLINGTON CITY',
+  'BURLINGTON TWP', 'CHESTERFIELD TWP', 'CINNAMINSON TWP', 'DELANCO TWP', 'DELRAN TWP',
+  'EASTAMPTON TWP', 'EDGEWATER PARK TWP', 'EVESHAM TWP', 'FIELDSBORO BORO', 'FLORENCE TWP',
+  'HAINESPORT TWP', 'LUMBERTON TWP', 'MANSFIELD TWP', 'MAPLE SHADE TWP', 'MEDFORD TWP',
+  'MEDFORD LAKES BORO', 'MOORESTOWN TWP', 'MOUNT HOLLY TWP', 'MOUNT LAUREL TWP',
+  'NEW HANOVER TWP', 'NORTH HANOVER TWP', 'PALMYRA BORO', 'PEMBERTON BORO', 'PEMBERTON TWP',
+  'RIVERSIDE TWP', 'RIVERTON BORO', 'SHAMONG TWP', 'SOUTHAMPTON TWP', 'SPRINGFIELD TWP',
+  'TABERNACLE TWP', 'WASHINGTON TWP', 'WESTAMPTON TWP', 'WILLINGBORO TWP', 'WOODLAND TWP',
+  'WRIGHTSTOWN BORO'
+];
+// Place names that appear as the town in Burlington addresses: municipalities
+// (bare or with their title) plus USPS mailing names.
+const BURLINGTON_PLACES = [
+  ...BURLINGTON_MUNICIPALITIES,
+  ...BURLINGTON_MUNICIPALITIES.map(m => m.replace(/ (TWP|BORO|CITY)$/, '')),
+  ...BURLINGTON_MUNICIPALITIES.map(m => m.replace(/ TWP$/, ' TOWNSHIP').replace(/ BORO$/, ' BOROUGH')),
+  'MT LAUREL', 'MT. LAUREL', 'MT HOLLY', 'MT. HOLLY', 'MARLTON', 'BROWNS MILLS', 'VINCENTOWN',
+  'ROEBLING', 'NEW GRETNA', 'CHATSWORTH', 'CROSSWICKS', 'COLUMBUS', 'COOKSTOWN', 'JOBSTOWN',
+  'JULIUSTOWN', 'INDIAN MILLS', 'NEW EGYPT', 'BEVERLY', 'LEISURETOWN', 'JOINT BASE MDL',
+  'FORT DIX', 'MCGUIRE AFB', 'SOUTHAMPTON', 'HAINESPORT', 'LUMBERTON', 'PEMBERTON'
+].filter((v, i, a) => v && a.indexOf(v) === i).sort((a, b) => b.length - a.length);
+
+const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// "TOWNSHIP OF EVESHAM" / "Evesham Township" / "MT. LAUREL" -> "EVESHAM TWP" (Clerk style), or ''.
+function burlingtonMunicipality(name) {
+  const n = String(name || '').toUpperCase().replace(/\./g, ' ').replace(/\s+/g, ' ').trim();
+  if (!n) return '';
+  let m = n.match(/^(TOWNSHIP|BOROUGH|CITY|TOWN) OF (?:THE )?(.+)$/);
+  const title = m ? { TOWNSHIP: 'TWP', BOROUGH: 'BORO', CITY: 'CITY', TOWN: 'TWP' }[m[1]] : '';
+  const base = (m ? m[2] : n).replace(/\b(TOWNSHIP|TWP)$/, '').replace(/\b(BOROUGH|BORO)$/, '').replace(/\bCITY$/, '').trim()
+    .replace(/^MT\b/, 'MOUNT').replace(/^NO\b/, 'NORTH');
+  const suffix = title || (/\b(TOWNSHIP|TWP)$/.test(n) ? 'TWP' : /\b(BOROUGH|BORO)$/.test(n) ? 'BORO' : /\bCITY$/.test(n) ? 'CITY' : '');
+  if (suffix && BURLINGTON_MUNICIPALITIES.includes(`${base} ${suffix}`)) return `${base} ${suffix}`;
+  // A bare name: only when exactly one municipality carries it.
+  const hits = BURLINGTON_MUNICIPALITIES.filter(mu => mu.replace(/ (TWP|BORO|CITY)$/, '') === base);
+  return hits.length === 1 ? hits[0] : '';
+}
+
+// The legal municipality for a Burlington listing, from the most reliable text first.
+function burlingtonMunicipalityFor(prop) {
+  const text = `${prop.description || ''} ${prop.rawAddress || ''}`.toUpperCase().replace(/\s+/g, ' ');
+  const patterns = [
+    /LOCATED IN THE ((?:TOWNSHIP|BOROUGH|CITY|TOWN) OF (?:THE )?[A-Z .'-]+?)\s*[,.;]/,
+    /\b((?:TOWNSHIP|BOROUGH|CITY) OF [A-Z .'-]+?)\s*[,.;(]/,
+    /\(([A-Z .'-]+ (?:TWP|TOWNSHIP|BORO|BOROUGH|CITY))\)/
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    const muni = m && burlingtonMunicipality(m[1]);
+    if (muni) return muni;
+  }
+  const mailing = String(prop.mailingCity || prop.city || '').toUpperCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+  return burlingtonMunicipality(mailing) || BURLINGTON_MAILING_TO_MUNICIPALITY[mailing] || '';
+}
+
+// USPS mailing names inside exactly one municipality. Names that span several
+// (MOUNT HOLLY, VINCENTOWN, COLUMBUS, COOKSTOWN, BURLINGTON, BORDENTOWN,
+// PEMBERTON) stay as written until the notice text names the municipality.
+const BURLINGTON_MAILING_TO_MUNICIPALITY = {
+  'MARLTON': 'EVESHAM TWP', 'BROWNS MILLS': 'PEMBERTON TWP', 'ROEBLING': 'FLORENCE TWP',
+  'NEW GRETNA': 'BASS RIVER TWP', 'CHATSWORTH': 'WOODLAND TWP', 'CROSSWICKS': 'CHESTERFIELD TWP',
+  'JOBSTOWN': 'SPRINGFIELD TWP', 'JULIUSTOWN': 'SPRINGFIELD TWP', 'INDIAN MILLS': 'SHAMONG TWP',
+  'MT LAUREL': 'MOUNT LAUREL TWP'
+};
+
+function parseBurlingtonAddress(fullAddress) {
+  const raw = String(fullAddress || '');
+  const zip = (raw.match(/\b(\d{5})(?:-\d{4})?\b(?![\s\S]*\b\d{5}\b)/) || [])[1] || (raw.match(/\b(\d{5})\b/) || [])[1] || '';
+  // Drop the "WITH MAILING ADDRESS OF ..." / "A/K/A ..." tails; the first address is the
+  // property. When the town and state only come after the A/K/A ("2 BROAD ST APT B A/K/A
+  // 2-4 BROAD ST RIVERTON NJ"), keep the first street and borrow the town from the tail.
+  const segments = raw.split(/\bWITH MAILING ADDRESS\b|\bA\/K\/A\b|\bAKA\b|\bIS ALSO KNOWN AS\b/i);
+  let text = segments[0];
+  if (segments.length > 1 && !/\b(NJ|NEW JERSEY)\b|\d{5}/i.test(text) && !text.includes('\n')) {
+    const tail = parseBurlingtonAddress(segments.slice(1).join(' '));
+    if (tail.city) {
+      return { address: text.replace(/[\s,]+$/, '').trim(), city: tail.city, state: 'NJ', zipCode: zip || tail.zipCode };
+    }
+  }
+  // "12 ALMOND AVENUE BROWNS MILLS (PEMBERTON TWP) NJ": the parenthesis names the
+  // municipality (read later by burlingtonMunicipalityFor), not part of the street.
+  text = text.replace(/\s*\([^)]*\)/g, ' ');
+  let street = '', town = '';
+  const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
+  if (lines.length > 1) {
+    street = lines[0];
+    town = lines.slice(1).join(' ');
+  } else {
+    text = text.replace(/\s+/g, ' ').trim();
+    // Everything before the state / zip, then the town is whatever known place ends it.
+    const pre = text.replace(/[,\s]*\b(NJ|N\.J\.|NEW JERSEY)\b[\s\S]*$/i, '').replace(/[,\s]*\d{5}(-\d{4})?\s*$/, '').trim();
+    const upper = pre.toUpperCase();
+    const titled = upper.match(/^(.*?)[,\s]+((?:TOWNSHIP|BOROUGH|CITY) OF [A-Z .'-]+)$/);
+    if (titled) {
+      street = pre.slice(0, titled[1].length);
+      town = titled[2];
+    } else if (pre.includes(',')) {
+      street = pre.slice(0, pre.lastIndexOf(','));
+      town = pre.slice(pre.lastIndexOf(',') + 1);
+    } else {
+      const place = BURLINGTON_PLACES.find(p => new RegExp(`${escapeRe(p)}$`).test(upper));
+      if (place) {
+        street = pre.slice(0, pre.length - place.length);
+        town = place;
+      } else {
+        street = pre;
+      }
+    }
+  }
+  town = town.replace(/[,\s]*\b(NJ|N\.J\.|NEW JERSEY)\b[\s\S]*$/i, '').replace(/\d{5}(-\d{4})?/, '').replace(/[,\s]+$/, '').trim();
+  street = street.replace(/[,\s]+$/, '').trim();
+  return { address: street || raw.replace(/\s+/g, ' ').trim(), city: town.toUpperCase(), state: 'NJ', zipCode: zip };
+}
+
+// Final Burlington fields: city is the legal municipality (matches the Burlington
+// Pipeline's town and the tax office); mailingCity keeps the USPS name for maps.
+function applyBurlingtonTown(prop) {
+  if (!prop || prop.county !== 'Burlington') return prop;
+  if (prop.rawAddress) {
+    const parsed = parseBurlingtonAddress(prop.rawAddress);
+    prop.address = parsed.address;
+    prop.mailingCity = parsed.city;
+    if (parsed.zipCode) prop.zipCode = parsed.zipCode;
+  }
+  const muni = burlingtonMunicipalityFor(prop);
+  prop.city = muni || prop.mailingCity || prop.city || '';
+  prop.township = prop.city;
+  return prop;
+}
+
+function parseAddress(fullAddress, defaultState = 'NJ', countyName = '') {
+  if (countyName === 'Burlington') return parseBurlingtonAddress(fullAddress);
   if (!fullAddress) return { address: '', city: '', state: defaultState, zipCode: '' };
-  
+
   // Normalize whitespace
   fullAddress = fullAddress.replace(/\s+/g, ' ').trim();
   
@@ -277,8 +428,8 @@ async function reestablishCountySession(page, county) {
 }
 
 function buildFallbackProperty(listing, county, i) {
-  const addr = parseAddress(listing.address, county.state);
-  return {
+  const addr = parseAddress(listing.address, county.state, county.name);
+  return applyBurlingtonTown({
     source: 'CivilView',
     propertyId: `CV-${county.name}-${listing.sheriff || i}`,
     sheriffNumber: listing.sheriff,
@@ -299,8 +450,9 @@ function buildFallbackProperty(listing, county, i) {
     statusHistory: [],
     county: county.name,
     township: listing.township || addr.city,
-    detailUrl: listing.url
-  };
+    detailUrl: listing.url,
+    ...(county.name === 'Burlington' ? { rawAddress: listing.address } : {})
+  });
 }
 
 // Main scraper function for a single county
@@ -449,9 +601,9 @@ async function scrapeCounty(browser, county, { existingPropertyIds = new Set() }
         }
 
         consecutiveEmpty = 0;
-        const addr = parseAddress(data.address || listing.address, county.state);
+        const addr = parseAddress(data.address || listing.address, county.state, county.name);
         
-        properties.push({
+        properties.push(applyBurlingtonTown({
           source: 'CivilView',
           propertyId: `CV-${county.name}-${data.sheriff || listing.sheriff || i}`,
           sheriffNumber: data.sheriff || listing.sheriff,
@@ -472,8 +624,9 @@ async function scrapeCounty(browser, county, { existingPropertyIds = new Set() }
           statusHistory: data.statusHistory,
           county: county.name,
           township: data.township || listing.township || addr.city,
-          detailUrl: listing.url
-        });
+          detailUrl: listing.url,
+          ...(county.name === 'Burlington' ? { rawAddress: data.address || listing.address } : {})
+        }));
         
         const debt = parseDebtAmount(data.debt);
         console.log(`  ${i + 1}/${listings.length} ✓ ${addr.address || 'Property'} - ${debt > 0 ? '$' + debt.toLocaleString() : 'N/A'}`);
@@ -498,4 +651,4 @@ async function scrapeCounty(browser, county, { existingPropertyIds = new Set() }
   return properties;
 }
 
-module.exports = { scrapeCounty, parseAddress };
+module.exports = { scrapeCounty, parseAddress, applyBurlingtonTown, parseBurlingtonAddress, burlingtonMunicipality };

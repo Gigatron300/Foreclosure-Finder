@@ -1129,6 +1129,8 @@
             animation: fadeIn 0.5s ease forwards;
         }
     </style>
+    <link rel="stylesheet" href="/site-header.css">
+    <script src="/site-nav.js" defer></script>
 </head>
 <body>
     <div class="bg-pattern"></div>
@@ -1225,16 +1227,13 @@
                     <label for="cityFilter">City</label>
                     <input type="text" id="cityFilter" placeholder="Filter by city...">
                 </div>
+                <div class="form-field">
+                    <label for="searchFilter">Search</label>
+                    <input type="text" id="searchFilter" placeholder="Address, town, name, sheriff #, docket...">
+                </div>
             </div>
 
             <div class="btn-row">
-                <button class="btn btn-primary" id="searchBtn" onclick="loadProperties()">
-                    <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <circle cx="11" cy="11" r="8"/>
-                        <path d="m21 21-4.35-4.35"/>
-                    </svg>
-                    Search Properties
-                </button>
                 <button class="btn btn-warning" onclick="triggerScrape()">
                     <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                         <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
@@ -1530,20 +1529,10 @@
             document.getElementById('emptyState').style.display = 'none';
             
             try {
-                const params = new URLSearchParams();
-                
-                const maxDebt = document.getElementById('maxDebt').value;
-                const minDebt = document.getElementById('minDebt').value;
-                const county = document.getElementById('countyFilter').value;
-                const city = document.getElementById('cityFilter').value;
-                
-                if (maxDebt) params.append('maxDebt', maxDebt);
-                if (minDebt) params.append('minDebt', minDebt);
-                if (county) params.append('county', county);
-                if (city) params.append('city', city);
-                
+                // Everything is loaded once; the filters then narrow it in the page as
+                // you type or pick, with no Enter or reload (see applyFilters).
                 const [response] = await Promise.all([
-                    authFetch(`${API_BASE}/api/properties?${params}`),
+                    authFetch(`${API_BASE}/api/properties`),
                     syncLoadedPhotos()
                 ]);
                 if (response.status === 401) {
@@ -1551,30 +1540,12 @@
                     return;
                 }
                 const data = await response.json();
-                
+
                 allProperties = data.properties || [];
-                filteredProperties = allProperties;
-                
                 document.getElementById('loadingState').style.display = 'none';
-                
-                // Update stats
-                document.getElementById('totalCount').textContent = data.totalProperties || allProperties.length;
-                document.getElementById('matchCount').textContent = filteredProperties.length;
-                
-                if (filteredProperties.length > 0) {
-                    const debts = filteredProperties.map(p => p.debtAmount).filter(d => d > 0);
-                    document.getElementById('lowestDebt').textContent = formatCurrency(Math.min(...debts));
-                    document.getElementById('avgDebt').textContent = formatCurrency(debts.reduce((a, b) => a + b, 0) / debts.length);
-                    
-                    document.getElementById('resultsCount').textContent = filteredProperties.length;
-                    displayProperties(filteredProperties);
-                    document.getElementById('resultsSection').style.display = 'block';
-                } else {
-                    document.getElementById('lowestDebt').textContent = '-';
-                    document.getElementById('avgDebt').textContent = '-';
-                    document.getElementById('emptyState').style.display = 'block';
-                }
-                
+                document.getElementById('totalCount').textContent = allProperties.length;
+                applyFilters();
+
             } catch (err) {
                 console.error('Error loading properties:', err);
                 document.getElementById('loadingState').style.display = 'none';
@@ -1640,9 +1611,12 @@
                 card.style.animationDelay = `${Math.min(index * 0.03, 0.5)}s`;
 
                 const sourceClass = prop.source === 'CivilView' ? 'source-civilview' : 'source-bid4assets';
-                const streetViewUrl = getStreetViewUrl(prop.address, prop.city, prop.state, prop.zipCode);
-                const zillowUrl = getZillowUrl(prop.address, prop.city, prop.state, prop.zipCode);
-                const mapsUrl = getGoogleMapsUrl(prop.address, prop.city, prop.state, prop.zipCode);
+                // The card shows the municipality (Evesham Twp); Zillow, Maps and Street
+                // View know the mailing town (Marlton) better, so links use that when there is one.
+                const linkCity = prop.mailingCity || prop.city;
+                const streetViewUrl = getStreetViewUrl(prop.address, linkCity, prop.state, prop.zipCode);
+                const zillowUrl = getZillowUrl(prop.address, linkCity, prop.state, prop.zipCode);
+                const mapsUrl = getGoogleMapsUrl(prop.address, linkCity, prop.state, prop.zipCode);
 
                 const retryButtonHtml = '';
                 const previouslyLoaded = prop.propertyId && getLoadedPhotos().has(prop.propertyId);
@@ -1777,14 +1751,54 @@
                 .catch(err => alert('Error exporting CSV'));
         }
 
-        // Enter key support
-        document.querySelectorAll('input').forEach(input => {
-            input.addEventListener('keypress', function(e) {
-                if (e.key === 'Enter') {
-                    loadProperties();
+        // Filters apply as soon as they change, like the pipeline pages.
+        function applyFilters() {
+            const num = id => { const v = parseFloat(document.getElementById(id).value); return Number.isFinite(v) ? v : null; };
+            const maxDebt = num('maxDebt');
+            const minDebt = num('minDebt');
+            const county = document.getElementById('countyFilter').value;
+            const city = document.getElementById('cityFilter').value.trim().toLowerCase();
+            const terms = document.getElementById('searchFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
+
+            filteredProperties = allProperties.filter(p => {
+                if (maxDebt != null && !(p.debtAmount <= maxDebt)) return false;
+                if (minDebt != null && !(p.debtAmount >= minDebt)) return false;
+                if (county && p.county !== county) return false;
+                // City matches the municipality or the mailing town (Evesham Twp or Marlton).
+                if (city && ![p.city, p.mailingCity, p.township].some(v => String(v || '').toLowerCase().includes(city))) return false;
+                if (terms.length) {
+                    const haystack = [p.address, p.city, p.mailingCity, p.township, p.zipCode, p.county,
+                        p.defendant, p.plaintiff, p.sheriffNumber, p.courtCase, p.status, p.attorney]
+                        .map(v => String(v || '')).join(' ').toLowerCase();
+                    if (!terms.every(t => haystack.includes(t))) return false;
                 }
+                return true;
+            });
+
+            document.getElementById('matchCount').textContent = filteredProperties.length;
+            document.getElementById('resultsCount').textContent = filteredProperties.length;
+            const debts = filteredProperties.map(p => p.debtAmount).filter(d => d > 0);
+            document.getElementById('lowestDebt').textContent = debts.length ? formatCurrency(Math.min(...debts)) : '-';
+            document.getElementById('avgDebt').textContent = debts.length ? formatCurrency(debts.reduce((a, b) => a + b, 0) / debts.length) : '-';
+
+            if (filteredProperties.length) {
+                displayProperties(filteredProperties);
+                document.getElementById('resultsSection').style.display = 'block';
+                document.getElementById('emptyState').style.display = 'none';
+            } else {
+                document.getElementById('resultsSection').style.display = 'none';
+                document.getElementById('emptyState').style.display = 'block';
+            }
+        }
+
+        let filterTimer = null;
+        ['maxDebt', 'minDebt', 'cityFilter', 'searchFilter'].forEach(id => {
+            document.getElementById(id).addEventListener('input', () => {
+                clearTimeout(filterTimer);
+                filterTimer = setTimeout(applyFilters, 150);
             });
         });
+        document.getElementById('countyFilter').addEventListener('change', applyFilters);
     </script>
 </body>
 </html>

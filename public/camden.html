@@ -212,6 +212,12 @@
         .csv-status { margin-top: 15px; padding: 10px 15px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; font-size: 0.8rem; }
         .csv-status.has-file { color: var(--success); }
         .csv-status.no-file { color: var(--warning); }
+        /* Compact: one row with the title, the file button and the data status. */
+        .upload-section { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 10px 18px; text-align: left; margin-bottom: 18px; }
+        .upload-section h3 { font-size: 1rem; margin: 0; }
+        .upload-section p { display: none; }
+        .upload-section .upload-label { padding: 6px 16px; font-size: 0.7rem; letter-spacing: 1px; }
+        .upload-section .csv-status { margin: 0 0 0 auto; padding: 5px 12px; }
 
         .btn {
             padding: 12px 30px; border-radius: 6px; font-weight: 600; cursor: pointer;
@@ -987,6 +993,8 @@
             .login-box { padding: 36px 26px; }
         }
     </style>
+    <link rel="stylesheet" href="/site-header.css">
+    <script src="/site-nav.js" defer></script>
 </head>
 <body>
     <!-- Login -->
@@ -3184,6 +3192,18 @@
             // wrong module rather than the tax lookup.
             '0436': 'https://wipp.edmundsgovtech.cloud/home?wippId=0436&modFilter=T', // Winslow Twp
             '0437': 'https://wipp.edmundsgovtech.cloud/home?wippId=0437', // Woodlynne
+
+            // Burlington County. Every 03xx town on Edmunds except Fieldsboro (0314),
+            // Washington Twp (0336) and Wrightstown (0340). Maple Shade and Shamong
+            // error on the new host, so they use the old one.
+            ...Object.fromEntries([
+                '0301', '0302', '0303', '0304', '0305', '0306', '0307', '0308', '0309', '0310',
+                '0311', '0312', '0313', '0315', '0316', '0317', '0318', '0320', '0321', '0322',
+                '0323', '0324', '0325', '0326', '0327', '0328', '0329', '0330', '0331', '0333',
+                '0334', '0335', '0337', '0338', '0339'
+            ].map(id => [id, 'https://wipp.edmundsgovtech.cloud/home?wippId=' + id])),
+            '0319': 'https://wipp.edmundsassoc.com/Wipp/?wippid=0319',    // Maple Shade Twp
+            '0332': 'https://wipp.edmundsassoc.com/Wipp/?wippid=0332',    // Shamong Twp
         };
 
         // Fallback for cases enrichment has not stamped a munCode onto yet -
@@ -3238,6 +3258,28 @@
             'TANSBORO': '0435',
             'WESTMONT': '0416',
             'WEST BERLIN': '0406',
+
+            // Burlington County, as the Clerk writes it (always the legal municipality).
+            'BASS RIVER TWP': '0301', 'BEVERLY CITY': '0302', 'BORDENTOWN CITY': '0303',
+            'BORDENTOWN TWP': '0304', 'BURLINGTON CITY': '0305', 'BURLINGTON TWP': '0306',
+            'CHESTERFIELD TWP': '0307', 'CINNAMINSON TWP': '0308', 'DELANCO TWP': '0309',
+            'DELRAN TWP': '0310', 'EASTAMPTON TWP': '0311', 'EDGEWATER PARK TWP': '0312',
+            'EVESHAM TWP': '0313', 'FIELDSBORO BORO': '0314', 'FLORENCE TWP': '0315',
+            'HAINESPORT TWP': '0316', 'LUMBERTON TWP': '0317', 'MANSFIELD TWP': '0318',
+            'MAPLE SHADE TWP': '0319', 'MEDFORD TWP': '0320', 'MEDFORD LAKES BORO': '0321',
+            'MOORESTOWN TWP': '0322', 'MOUNT HOLLY TWP': '0323', 'MOUNT LAUREL TWP': '0324',
+            'NEW HANOVER TWP': '0325', 'NORTH HANOVER TWP': '0326', 'PALMYRA BORO': '0327',
+            'PEMBERTON BORO': '0328', 'PEMBERTON TWP': '0329', 'RIVERSIDE TWP': '0330',
+            'RIVERTON BORO': '0331', 'SHAMONG TWP': '0332', 'SOUTHAMPTON TWP': '0333',
+            'SPRINGFIELD TWP': '0334', 'TABERNACLE TWP': '0335', 'WASHINGTON TWP': '0336',
+            'WESTAMPTON TWP': '0337', 'WILLINGBORO TWP': '0338', 'WOODLAND TWP': '0339',
+            'WRIGHTSTOWN BORO': '0340',
+            // Burlington mailing names inside exactly one municipality. Ones that span
+            // several (MOUNT HOLLY, VINCENTOWN, COLUMBUS, COOKSTOWN, BURLINGTON,
+            // BORDENTOWN, PEMBERTON) are deliberately absent, as above.
+            'MARLTON': '0313', 'BROWNS MILLS': '0329', 'ROEBLING': '0315',
+            'NEW GRETNA': '0301', 'CHATSWORTH': '0339', 'CROSSWICKS': '0307',
+            'JOBSTOWN': '0334', 'JULIUSTOWN': '0334', 'INDIAN MILLS': '0332',
         };
 
         // Do two town names refer to the same municipality, differing only in
@@ -3247,6 +3289,7 @@
             const root = (v) => String(v || '')
                 .toUpperCase()
                 .replace(/[^A-Z ]+/g, ' ')
+                .replace(/\bMOUNT\b/g, 'MT')   // "MOUNT LAUREL TWP" vs mailing "MT LAUREL"
                 .replace(/\b(TOWNSHIP|TWP|BOROUGH|BORO|CITY|TOWN)\b/g, ' ')
                 .replace(/\s+/g, ' ')
                 .trim();

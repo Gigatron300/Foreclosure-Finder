@@ -3,7 +3,7 @@ const StealthPlugin = require('puppeteer-extra-plugin-stealth');
 const fs = require('fs').promises;
 const path = require('path');
 const CONFIG = require('./config');
-const { scrapeCounty } = require('./scrapers/civilview');
+const { scrapeCounty, applyBurlingtonTown } = require('./scrapers/civilview');
 
 // Camden's CivilView appears to fingerprint headless Chrome — fresh cookies
 // + 5min cooldown didn't unstick the detail-page block, but the same code
@@ -111,6 +111,9 @@ async function runScraper() {
         preservedCount++;
       }
     }
+    // Burlington: the legal municipality is read from the notice text, which a
+    // skipped detail fetch only gets back in the merge above.
+    allProperties.forEach(applyBurlingtonTown);
     if (preservedCount > 0) console.log(`🛡  Preserved fields from prior run for ${preservedCount} properties`);
 
     allProperties.sort((a, b) => a.debtAmount - b.debtAmount);
