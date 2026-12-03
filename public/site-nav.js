@@ -8,7 +8,7 @@
     var GROUPS = [
         { label: 'Montgomery County', match: /^\/(pipeline\.html|montco-track|montco-analyzer\.html)/ },
         { label: 'Camden County', match: /^\/(camden\.html|camden-track|camden-log\.html)/ },
-        { label: 'Burlington County', match: /^\/(burlington\.html|burlington-track)/ }
+        { label: 'Burlington County', match: /^\/(burlington\.html|burlington-track|burlington-log)/ }
     ];
 
     function build() {

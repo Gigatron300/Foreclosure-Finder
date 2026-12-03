@@ -1,4 +1,4 @@
-// Sheriff sale outcomes (Camden).
+// Sheriff sale outcomes (Camden and Burlington; one store per county).
 //
 // The nightly CivilView scrape only sees the OPEN sale list, so a property that
 // leaves the list (bought back, sold, bankruptcy, cancelled, ...) used to vanish
@@ -17,7 +17,7 @@
 
 const fs = require('fs').promises;
 const path = require('path');
-const { parseAddress } = require('./civilview');
+const { parseAddress, applyBurlingtonTown } = require('./civilview');
 const { streetKey, docketKey, cleanListingStreet } = require('./camden-log');
 
 const BASE = 'https://salesweb.civilview.com';
@@ -173,13 +173,15 @@ function classifyOutcome(rec, docketActions, courtCase) {
 
 // ---- HTML parsing (plain HTTP, no browser) -------------------------------------
 
-const decode = s => String(s || '')
-  .replace(/<br\s*\/?>/gi, ' ')
+// keepLines: <br> becomes a newline (Burlington's detail address is STREET<br/>TOWN NJ ZIP).
+const decode = (s, keepLines) => String(s || '')
+  .replace(/<br\s*\/?>/gi, keepLines ? '\n' : ' ')
   .replace(/<[^>]+>/g, '')
   .replace(/&amp;/g, '&').replace(/&colon;/g, ':').replace(/&#39;|&#x27;/g, "'")
   .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ')
   .replace(/&#(\d+);/g, (m, n) => String.fromCharCode(Number(n)))
-  .replace(/\s+/g, ' ').trim();
+  .replace(keepLines ? /[^\S\n]+/g : /\s+/g, ' ')
+  .replace(/ *\n */g, '\n').trim();
 
 function rowsOf(html) {
   const rows = [];
@@ -218,7 +220,12 @@ function parseDetail(html) {
   const fields = {};
   const fre = /sale-detail-label">([\s\S]*?)<\/div>\s*<div[^>]*sale-detail-value[^>]*>([\s\S]*?)<\/div>/gi;
   let m;
-  while ((m = fre.exec(html))) fields[decode(m[1]).replace(/:$/, '').toLowerCase()] = decode(m[2]);
+  let addressLines = '';
+  while ((m = fre.exec(html))) {
+    const key = decode(m[1]).replace(/:$/, '').toLowerCase();
+    fields[key] = decode(m[2]);
+    if (!addressLines && key.includes('address')) addressLines = decode(m[2], true);
+  }
   const get = label => {
     const k = Object.keys(fields).find(f => f.includes(label));
     return k ? fields[k] : '';
@@ -244,6 +251,8 @@ function parseDetail(html) {
     plaintiff: get('plaintiff'),
     defendant: get('defendant'),
     fullAddress: get('address'),
+    addressLines,                    // same, with the line breaks kept
+    description: get('description'),
     upset: parseFloat(String(upsetRaw).replace(/[$,]/g, '')) || null,
     attorney: get('attorney'),
     parcel: get('parcel'),
@@ -314,7 +323,13 @@ const townsOverlap = (a, b) => {
   return false;
 };
 
-function splitListingAddress(full) {
+// Burlington: the Burlington parser, with the legal municipality as the city
+// ("MARLTON" -> EVESHAM TWP) so it matches the Burlington Pipeline's towns.
+function splitListingAddress(full, countyName = 'Camden', description = '') {
+  if (countyName === 'Burlington') {
+    const p = applyBurlingtonTown({ county: 'Burlington', rawAddress: String(full || ''), description });
+    return { street: p.address || String(full || '').replace(/\s+/g, ' ').trim(), city: p.city || '', zip: p.zipCode || '' };
+  }
   const a = parseAddress(cleanListingStreet(full), 'NJ');
   return { street: a.address || full, city: a.city, zip: a.zipCode };
 }
@@ -448,7 +463,7 @@ async function scanSheriffOutcomes({
 
   const queue = [];
   for (const row of soldRows) {
-    const addr = splitListingAddress(row.fullAddress);
+    const addr = splitListingAddress(row.fullAddress, countyName);
     const known = recs[row.sheriffNumber];
     const interested = !!known || index.matchAddress(addr.street, addr.city).length > 0;
     if (!interested) continue;
@@ -478,7 +493,9 @@ async function scanSheriffOutcomes({
       }
       if (!d.itemCount) throw new Error('empty detail page');
       consecutiveFail = 0;
-      const addr = splitListingAddress(d.fullAddress);
+      const addr = countyName === 'Burlington'
+        ? splitListingAddress(d.addressLines || d.fullAddress, countyName, d.description)
+        : splitListingAddress(d.fullAddress);
       Object.assign(r, {
         courtCase: d.courtCase || r.courtCase || '',
         street: addr.street || r.street, city: addr.city || r.city, zip: addr.zip || r.zip,
@@ -499,7 +516,7 @@ async function scanSheriffOutcomes({
   store.lastScan = now;
   store.lastSummary = summary;
   await writeStore(file, store);
-  log(`  📜 Sheriff outcomes: ${summary.tracked} tracked, ${summary.dropped} newly off the open list, ${summary.interesting}/${summary.soldRows} sold/cancelled rows matched, ${summary.fetched} detail pages read, ${summary.pending} still queued`);
+  log(`  📜 ${countyName} sheriff outcomes: ${summary.tracked} tracked, ${summary.dropped} newly off the open list, ${summary.interesting}/${summary.soldRows} sold/cancelled rows matched, ${summary.fetched} detail pages read, ${summary.pending} still queued`);
   return summary;
 }
 

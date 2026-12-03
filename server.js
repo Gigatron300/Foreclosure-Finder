@@ -75,10 +75,12 @@ const CAMDEN_ENRICH_CACHE_FILE = path.join(CONFIG.outputDir, 'camden-enrichment-
 
 // Lis pendens pipelines that share the Camden code: same routes under
 // /api/<county>, same page (/<county>.html), same Tampermonkey court search.
-// Only Camden has the team log (Camden Log), so log hooks are skipped elsewhere.
+// Each county has its own team log (Camden Log, Burlington Log); same team, separate tables.
 const PIPELINE_COUNTIES = {
   camden: {
     key: 'camden', label: 'Camden', hasLog: true, parseCSV: parseCamdenCSV,
+    logFile: path.join(CONFIG.outputDir, 'camden-log.json'),
+    civilViewId: 1, outcomesFile: path.join(CONFIG.outputDir, 'sheriff-outcomes.json'), outcomeScan: null,
     csvFile: CAMDEN_CSV_FILE,
     dataFile: CAMDEN_DATA_FILE,
     refreshBatchFile: CAMDEN_COURT_REFRESH_BATCH_FILE,
@@ -88,7 +90,9 @@ const PIPELINE_COUNTIES = {
     enrich: { running: false, last: null }
   },
   burlington: {
-    key: 'burlington', label: 'Burlington', hasLog: false, parseCSV: parseBurlingtonCSV,
+    key: 'burlington', label: 'Burlington', hasLog: true, parseCSV: parseBurlingtonCSV,
+    logFile: path.join(CONFIG.outputDir, 'burlington-log.json'),
+    civilViewId: 3, outcomesFile: path.join(CONFIG.outputDir, 'burlington-sheriff-outcomes.json'), outcomeScan: null,
     csvFile: path.join(CONFIG.outputDir, 'burlington-lis-pendens.csv'),
     dataFile: path.join(CONFIG.outputDir, 'burlington-pipeline.json'),
     refreshBatchFile: path.join(CONFIG.outputDir, 'burlington-court-refresh-batch.json'),
@@ -99,6 +103,7 @@ const PIPELINE_COUNTIES = {
   }
 };
 const CAMDEN = PIPELINE_COUNTIES.camden;
+for (const c of Object.values(PIPELINE_COUNTIES)) if (c.hasLog) c.logStore = new CamdenLogStore(c.logFile);
 // Route prefix matching every pipeline county; handlers read it with countyOf(req).
 const COUNTY_API = '/api/:county(camden|burlington)';
 function countyOf(req) {
@@ -569,6 +574,10 @@ app.get('/camden-track', (req, res) => {
 // Burlington Pipeline / Track: the Camden page again; it reads the county from the URL.
 app.get(['/burlington.html', '/burlington-track'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'camden.html'));
+});
+// Burlington Log: the Camden Log page, reading the county from the URL.
+app.get('/burlington-log', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'camden-log.html'));
 });
 
 app.use(express.static('public'));
@@ -1795,10 +1804,10 @@ app.post(COUNTY_API + '/tag', checkAuth, async (req, res) => {
     const { instrumentNumber, tag, action } = req.body;
     if (!instrumentNumber || !tag) return res.status(400).json({ error: 'Missing fields' });
     if (county.hasLog && action !== 'remove' && ['PURSUE', 'PASS'].includes(String(tag).toUpperCase())) {
-      return res.status(400).json({ error: 'Pursue is set in the Camden Log. Use "+ Log" on the card, then move it there. (Type PASS to pass it straight into the log.)' });
+      return res.status(400).json({ error: `Pursue is set in the ${county.label} Log. Use "+ Log" on the card, then move it there. (Type PASS to pass it straight into the log.)` });
     }
-    if (county.hasLog && String(tag).toUpperCase() === 'TRACK' && await camdenLogPropertyLinked(instrumentNumber)) {
-      return res.status(400).json({ error: 'This property is in the Camden Log, so TRACK follows its table there (Continue to Track).' });
+    if (county.hasLog && String(tag).toUpperCase() === 'TRACK' && await camdenLogPropertyLinked(instrumentNumber, county)) {
+      return res.status(400).json({ error: `This property is in the ${county.label} Log, so TRACK follows its table there (Continue to Track).` });
     }
     const annotations = await readAnnotations(county);
     if (!annotations[instrumentNumber]) annotations[instrumentNumber] = {};
@@ -1855,7 +1864,7 @@ app.post(COUNTY_API + '/court-docs', checkAuth, async (req, res) => {
     // after a deep dive; a later pull puts it back.
     const tags = Array.isArray(ann.userTags) ? [...ann.userTags] : (ann.userTag ? [ann.userTag] : []);
     delete ann.userTag;
-    const inLog = county.hasLog && await camdenLogPropertyLinked(instrumentNumber);
+    const inLog = county.hasLog && await camdenLogPropertyLinked(instrumentNumber, county);
     if (!inLog && !tags.includes('DOCS PULLED')) tags.push('DOCS PULLED');
     ann.userTags = tags;
     await writeAnnotations(annotations, county);
@@ -1993,12 +2002,12 @@ app.get(COUNTY_API + '/coords', checkAuth, (req, res) => countyCoordsHandlers[co
 app.get(COUNTY_API, checkAuth, async (req, res) => {
   const county = countyOf(req);
   try {
-    if (county.hasLog) { try { await cleanCamdenCardTagsOnce(); } catch (e) { console.warn('Camden card tag cleanup failed:', e.message); } }
+    if (county.hasLog) { try { await cleanCamdenCardTagsOnce(county); } catch (e) { console.warn(`${county.label} card tag cleanup failed:`, e.message); } }
     const content = await fs.readFile(county.dataFile, 'utf8');
     const data = JSON.parse(content);
     const annotations = await readAnnotations(county);
     let logIndex = {};
-    if (county.hasLog) { try { logIndex = await camdenLogCaseIndex(); } catch (e) { console.warn('Camden Log index failed:', e.message); } }
+    if (county.hasLog) { try { logIndex = await camdenLogCaseIndex(county); } catch (e) { console.warn(`${county.label} Log index failed:`, e.message); } }
     let cases = (data.cases || []).map(c => {
       const scored = scoreCamdenCase(c);
       const inLog = logIndex[c.instrumentNumber] || null;
@@ -2066,12 +2075,12 @@ app.get(COUNTY_API, checkAuth, async (req, res) => {
   }
 });
 
-// ============== CAMDEN COUNTY LOG (team property tracker) ==============
-// Sits under /api/camden, so the Camden access check above already applies.
+// ============== COUNTY LOGS (team property tracker) ==============
+// Camden Log and Burlington Log: same code and team, one store per county
+// (PIPELINE_COUNTIES[key].logStore), under /api/<county>/log, so each county's access check applies.
 // The site password is shared, so each person also picks who they are (GC, BC, GL).
 // Everyone can do everything. TRACKER_PINS (e.g. "GC:1234") is optional: a person
 // listed there must enter their PIN. Names and dates on every entry are stamped here.
-const camdenLogStore = new CamdenLogStore(path.join(CONFIG.outputDir, 'camden-log.json'));
 const TRACKER_USERS = (process.env.TRACKER_USERS || 'GC,BC,GL').split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
 // Sign-off, assumptions, columns, import and delete. Everyone unless narrowed by TRACKER_REVIEWERS.
 const TRACKER_REVIEWERS = process.env.TRACKER_REVIEWERS
@@ -2118,16 +2127,16 @@ function requireReviewer(req, res, next) {
 // Camden cases with the same corrected case type the Pipeline cards show: the court
 // case type (e.g. a tax foreclosure) or the plaintiff (e.g. a tax lien fund) can
 // override the type in the clerk's file.
-async function readCamdenCasesForLog() {
-  const data = await readJsonFileSafe(CAMDEN_DATA_FILE, null);
+async function readCamdenCasesForLog(county = CAMDEN) {
+  const data = await readJsonFileSafe(county.dataFile, null);
   return ((data && data.cases) || []).map(c => {
     const type = classifyCourtCaseType(c.courtCaseType) || classifyPlaintiff(c.primaryPlaintiff);
     return type && type !== c.plaintiffType ? { ...c, plaintiffType: type } : c;
   });
 }
 
-async function camdenCourtMatcher() {
-  return buildCaseMatcher(await readCamdenCasesForLog());
+async function camdenCourtMatcher(county = CAMDEN) {
+  return buildCaseMatcher(await readCamdenCasesForLog(county));
 }
 
 function withCourt(p, match) {
@@ -2138,29 +2147,29 @@ function withCourt(p, match) {
 // Copies sheriff sale dates and upset prices from the Sheriff Sales (CivilView) data
 // onto matching log properties. Reads first and only writes the log when something
 // actually changed, so it is cheap to run on every page load.
-async function syncCamdenLogSheriffSales() {
+async function syncCamdenLogSheriffSales(county = CAMDEN) {
   const sheriff = await readJsonFileSafe(DATA_FILE, null);
   const listings = (sheriff && sheriff.properties) || [];
   // Sales that left the open list (buy back, bankruptcy, cancelled, ...). The open
   // list wins when a property is on both.
-  const offList = (await resolvedSheriffOutcomes()).map(o => ({
-    county: 'Camden', courtCase: o.courtCase, address: o.street, city: o.city,
+  const offList = (await resolvedSheriffOutcomes(county)).map(o => ({
+    county: county.label, courtCase: o.courtCase, address: o.street, city: o.city,
     salesDate: o.salesDate, debtAmount: o.upset, status: o.currentStatus || o.outcome.status,
     sheriffNumber: o.sheriffNumber, detailUrl: o.detailUrl,
     outcome: o.outcome.key, outcomeLabel: o.outcome.label, outcomeDate: o.outcome.date
   }));
   if (!listings.length && !offList.length) return 0;
-  const matchOpen = buildSheriffMatcher(listings);
-  const matchOff = buildSheriffMatcher(offList);
+  const matchOpen = buildSheriffMatcher(listings, county.key);
+  const matchOff = buildSheriffMatcher(offList, county.key);
   const matchSheriff = (p, docket) => matchOpen(p, docket) || matchOff(p, docket);
-  const matchCase = await camdenCourtMatcher();
+  const matchCase = await camdenCourtMatcher(county);
   const needsSync = p => {
     const c = matchCase(p);
     const found = matchSheriff(p, c && c.courtDocketNumber);
     return !!found && syncSheriffListing(JSON.parse(JSON.stringify(p)), found);
   };
-  if (!Object.values((await camdenLogStore.read()).properties).some(needsSync)) return 0;
-  return camdenLogStore.update(data => {
+  if (!Object.values((await county.logStore.read()).properties).some(needsSync)) return 0;
+  return county.logStore.update(data => {
     let n = 0;
     for (const p of Object.values(data.properties)) {
       const c = matchCase(p);
@@ -2172,60 +2181,79 @@ async function syncCamdenLogSheriffSales() {
 }
 
 // ---- Sheriff sale outcomes (sales that left the open list) ----
-const SHERIFF_OUTCOMES_FILE = path.join(CONFIG.outputDir, 'sheriff-outcomes.json');
-let sheriffOutcomeScan = null; // in-flight scan promise
+// One store per county (Camden: sheriff-outcomes.json, Burlington:
+// burlington-sheriff-outcomes.json), each read from that county's CivilView
+// Sold\Cancelled list.
+const OUTCOME_COUNTIES = Object.values(PIPELINE_COUNTIES).filter(c => c.civilViewId);
 
-async function resolvedSheriffOutcomes() {
-  const store = await readJsonFileSafe(SHERIFF_OUTCOMES_FILE, null);
+async function resolvedSheriffOutcomes(county = CAMDEN) {
+  const store = await readJsonFileSafe(county.outcomesFile, null);
   if (!store) return [];
-  const log = await camdenLogStore.read();
-  return sheriffOutcomes.resolveOutcomes(store, await readCamdenCasesForLog(), Object.values(log.properties || {}));
+  const log = await county.logStore.read();
+  return sheriffOutcomes.resolveOutcomes(store, await readCamdenCasesForLog(county), Object.values(log.properties || {}));
 }
 
-function runSheriffOutcomeScan() {
-  if (sheriffOutcomeScan) return sheriffOutcomeScan;
-  sheriffOutcomeScan = (async () => {
+function runSheriffOutcomeScan(county = CAMDEN) {
+  if (county.outcomeScan) return county.outcomeScan;
+  county.outcomeScan = (async () => {
     const sheriff = await readJsonFileSafe(DATA_FILE, null);
-    const log = await camdenLogStore.read();
+    const log = await county.logStore.read();
     return sheriffOutcomes.scanSheriffOutcomes({
-      file: SHERIFF_OUTCOMES_FILE,
+      file: county.outcomesFile,
       openListings: (sheriff && sheriff.properties) || [],
-      cases: await readCamdenCasesForLog(),
-      logProperties: Object.values(log.properties || {})
+      cases: await readCamdenCasesForLog(county),
+      logProperties: Object.values(log.properties || {}),
+      countyId: county.civilViewId,
+      countyName: county.label
     });
-  })().finally(() => { sheriffOutcomeScan = null; });
-  return sheriffOutcomeScan;
+  })().finally(() => { county.outcomeScan = null; });
+  return county.outcomeScan;
 }
 
-// After each sheriff scrape: check the Sold\Cancelled list, then refresh the log.
-// Each scan reads at most 40 detail pages. While more are queued (the first run
-// after deploy, or a busy week) another batch follows every 20 minutes until the
-// queue is empty or CivilView stops serving pages; then the nightly run takes over.
+// After each sheriff scrape: check each county's Sold\Cancelled list, then refresh
+// that county's log. Counties run one after the other, so CivilView only sees one
+// session at a time. Each scan reads at most 40 detail pages. While a county has
+// more queued (the first run after deploy, or a busy week) another batch for it
+// follows every 20 minutes until its queue is empty or CivilView stops serving
+// pages; then the nightly run takes over.
 const OUTCOME_BATCH_GAP_MS = 20 * 60 * 1000;
 let outcomeBatchTimer = null;
-function afterSheriffScrape() {
+let outcomeChain = null;
+function afterSheriffScrape(counties = OUTCOME_COUNTIES) {
+  if (outcomeChain) return outcomeChain;
   clearTimeout(outcomeBatchTimer);
   outcomeBatchTimer = null;
-  runSheriffOutcomeScan()
-    .then(summary => {
-      if (summary && summary.pending > 0 && summary.fetched > 0 && !summary.stoppedEarly) {
-        console.log(`  📜 ${summary.pending} sheriff outcome pages still queued; next batch in 20 min`);
-        outcomeBatchTimer = setTimeout(() => {
-          // Let the sheriff scrape have CivilView to itself.
-          if (isScrapingInProgress) outcomeBatchTimer = setTimeout(afterSheriffScrape, OUTCOME_BATCH_GAP_MS);
-          else afterSheriffScrape();
-        }, OUTCOME_BATCH_GAP_MS);
+  outcomeChain = (async () => {
+    const more = [];
+    for (const county of counties) {
+      try {
+        const summary = await runSheriffOutcomeScan(county);
+        if (summary && summary.pending > 0 && summary.fetched > 0 && !summary.stoppedEarly) {
+          console.log(`  📜 ${county.label}: ${summary.pending} sheriff outcome pages still queued; next batch in 20 min`);
+          more.push(county);
+        }
+      } catch (e) {
+        console.warn(`${county.label} sheriff outcome scan failed:`, e.message);
       }
-    })
-    .catch(e => console.warn('Sheriff outcome scan failed:', e.message))
-    .then(() => syncCamdenLogSheriffSales())
-    .catch(e => console.warn('Camden Log sheriff sync failed:', e.message));
+      try { await syncCamdenLogSheriffSales(county); } catch (e) { console.warn(`${county.label} Log sheriff sync failed:`, e.message); }
+    }
+    if (more.length) {
+      const next = () => {
+        // Let the sheriff scrape have CivilView to itself.
+        if (isScrapingInProgress) outcomeBatchTimer = setTimeout(next, OUTCOME_BATCH_GAP_MS);
+        else afterSheriffScrape(more);
+      };
+      outcomeBatchTimer = setTimeout(next, OUTCOME_BATCH_GAP_MS);
+    }
+  })().finally(() => { outcomeChain = null; });
+  return outcomeChain;
 }
 
-app.get('/api/camden/sheriff-outcomes', async (req, res) => {
+app.get(COUNTY_API + '/sheriff-outcomes', async (req, res) => {
+  const county = countyOf(req);
   try {
-    const store = await readJsonFileSafe(SHERIFF_OUTCOMES_FILE, null);
-    const records = await resolvedSheriffOutcomes();
+    const store = await readJsonFileSafe(county.outcomesFile, null);
+    const records = await resolvedSheriffOutcomes(county);
     const byInstrument = {};
     for (const r of records) {
       if (!r.instrumentNumber) continue;
@@ -2237,7 +2265,7 @@ app.get('/api/camden/sheriff-outcomes', async (req, res) => {
     res.json({
       lastScan: (store && store.lastScan) || null,
       lastSummary: (store && store.lastSummary) || null,
-      scanning: !!sheriffOutcomeScan,
+      scanning: !!county.outcomeScan,
       records,
       byInstrument
     });
@@ -2246,14 +2274,11 @@ app.get('/api/camden/sheriff-outcomes', async (req, res) => {
   }
 });
 
-app.get('/api/burlington/sheriff-outcomes', (req, res) => {
-  res.json({ lastScan: null, lastSummary: null, scanning: false, records: [], byInstrument: {} });
-});
-
-app.post('/api/camden/sheriff-outcomes/scan', (req, res) => {
+app.post(COUNTY_API + '/sheriff-outcomes/scan', (req, res) => {
   if (!isOwner(req.headers['x-auth-token'])) return res.status(403).json({ error: 'Owner password required' });
-  const already = !!sheriffOutcomeScan;
-  if (!already) afterSheriffScrape();
+  const county = countyOf(req);
+  const already = !!outcomeChain;
+  if (!already) afterSheriffScrape([county]);
   res.json({ started: !already, scanning: true });
 });
 
@@ -2261,23 +2286,23 @@ app.post('/api/camden/sheriff-outcomes/scan', (req, res) => {
 // A Lien someone typed is never overwritten. Only writes when something changes.
 // The linked Camden Pipeline case decides Lien (Mortgage / Tax / Government), so a
 // wrong value typed in Excel gets corrected. Unlinked properties keep their own.
-async function syncCamdenLogLienTypes() {
-  const match = await camdenCourtMatcher();
+async function syncCamdenLogLienTypes(county = CAMDEN) {
+  const match = await camdenCourtMatcher(county);
   const lienFor = p => {
     const c = match(p);
     const want = c ? LIEN_TYPE_FROM_PLAINTIFF[String(c.plaintiffType || '').toUpperCase()] || null : null;
     return want && String(p.lienType || '').trim() !== want ? want : null;
   };
-  if (!Object.values((await camdenLogStore.read()).properties).some(lienFor)) return 0;
-  return camdenLogStore.update(data => {
+  if (!Object.values((await county.logStore.read()).properties).some(lienFor)) return 0;
+  return county.logStore.update(data => {
     let n = 0;
     for (const p of Object.values(data.properties)) {
       const lien = lienFor(p);
       if (!lien) continue;
       const was = String(p.lienType || '').trim();
       p.lienType = lien;
-      addCamdenLogHistory(p, 'Camden Pipeline', was
-        ? `Lien changed from ${was} to ${lien} (from the Camden Pipeline case)`
+      addCamdenLogHistory(p, `${county.label} Pipeline`, was
+        ? `Lien changed from ${was} to ${lien} (from the ${county.label} Pipeline case)`
         : `Lien set to ${lien} from the court case`);
       p.updatedAt = new Date().toISOString();
       n++;
@@ -2306,47 +2331,47 @@ function dropCardTags(annotations, inst, drop) {
   ann.userTags = next;
   return true;
 }
-async function syncCamdenCardForStage(property, prevStage) {
+async function syncCamdenCardForStage(property, prevStage, county = CAMDEN) {
   if (prevStage === property.stage || !LOG_DECISION_STAGES.includes(property.stage)) return;
-  const c = (await camdenCourtMatcher())(property);
+  const c = (await camdenCourtMatcher(county))(property);
   if (!c || !c.instrumentNumber) return;
-  const annotations = await readAnnotations();
-  if (dropCardTags(annotations, String(c.instrumentNumber), ['DOCS PULLED', ...LOG_ONLY_TAGS])) await writeAnnotations(annotations);
+  const annotations = await readAnnotations(county);
+  if (dropCardTags(annotations, String(c.instrumentNumber), ['DOCS PULLED', ...LOG_ONLY_TAGS])) await writeAnnotations(annotations, county);
 }
 // DOCS PULLED means "come back to this, not in the log yet", so it goes once the
 // property is in the log.
 // True when a Camden case is linked to a property in the log.
-async function camdenLogPropertyLinked(inst) {
-  const data = await camdenLogStore.read();
-  const match = await camdenCourtMatcher();
+async function camdenLogPropertyLinked(inst, county = CAMDEN) {
+  const data = await county.logStore.read();
+  const match = await camdenCourtMatcher(county);
   return Object.values(data.properties).some(p => { const c = match(p); return c && String(c.instrumentNumber) === String(inst); });
 }
-async function clearDocsPulledForLogged(property) {
-  const c = (await camdenCourtMatcher())(property);
+async function clearDocsPulledForLogged(property, county = CAMDEN) {
+  const c = (await camdenCourtMatcher(county))(property);
   if (!c || !c.instrumentNumber) return;
-  const annotations = await readAnnotations();
-  if (dropCardTags(annotations, String(c.instrumentNumber), ['DOCS PULLED', 'TRACK'])) await writeAnnotations(annotations);
+  const annotations = await readAnnotations(county);
+  if (dropCardTags(annotations, String(c.instrumentNumber), ['DOCS PULLED', 'TRACK'])) await writeAnnotations(annotations, county);
 }
 // One time: cards linked to the log lose their old PURSUE / PASS tags (the log's
 // pill replaces them) and DOCS PULLED (they're in the log now).
-let camdenCardCleanupRun = null;
-function cleanCamdenCardTagsOnce() {
+const cardCleanupRuns = {}; // county key -> promise
+function cleanCamdenCardTagsOnce(county = CAMDEN) {
   // One run at a time: the Pipeline page asks for cards and the log index together.
-  if (!camdenCardCleanupRun) camdenCardCleanupRun = runCamdenCardCleanup().catch(e => { camdenCardCleanupRun = null; throw e; });
-  return camdenCardCleanupRun;
+  if (!cardCleanupRuns[county.key]) cardCleanupRuns[county.key] = runCamdenCardCleanup(county).catch(e => { delete cardCleanupRuns[county.key]; throw e; });
+  return cardCleanupRuns[county.key];
 }
-async function runCamdenCardCleanup() {
-  const first = await camdenLogStore.read();
+async function runCamdenCardCleanup(county) {
+  const first = await county.logStore.read();
   if (first.cardTagsCleanedV2) return;
 
   // 1) Cards tagged TRACK on the Pipeline but not in the log join the log in
   //    Continue to Track, logged and signed off by the owner (GC), so they stay
   //    on Camden Track once TRACK follows the log.
   const owner = TRACKER_SIGNERS.includes('GC') ? 'GC' : (TRACKER_SIGNERS[0] || TRACKER_USERS[0]);
-  const cases = await readCamdenCasesForLog();
-  const annotations0 = await readAnnotations();
+  const cases = await readCamdenCasesForLog(county);
+  const annotations0 = await readAnnotations(county);
   const match0 = buildCaseMatcher(cases);
-  const report = await camdenLogStore.update(data => {
+  const report = await county.logStore.update(data => {
     const linked = new Set();
     const streets = new Set();
     for (const p of Object.values(data.properties)) {
@@ -2361,7 +2386,7 @@ async function runCamdenCardCleanup() {
       const tags = cardTagsOf(annotations0[inst] || {});
       if (!inst || !tags.includes('TRACK') || linked.has(inst)) continue;
       if (!c.propertyAddress) { out.skippedNoAddress++; continue; }
-      const address = `${c.propertyAddress}, ${c.town || ''}, NJ`.replace(', , ', ', ');
+      const address = `${c.propertyAddress}, ${c.town || c.resolvedMunicipality || ''}, NJ`.replace(', , ', ', ');
       const key = camdenStreetKey(address);
       if (streets.has(key)) { out.skippedDuplicate++; continue; }
       const p = blankProperty({
@@ -2374,7 +2399,7 @@ async function runCamdenCardCleanup() {
         signedOffBy: owner, signedOffAt: now
       });
       p.rank = nextBottomRank(data.properties);
-      addCamdenLogHistory(p, owner, 'Added to Continue to Track from Camden Track (it was tagged TRACK on the Pipeline)');
+      addCamdenLogHistory(p, owner, `Added to Continue to Track from ${county.label} Track (it was tagged TRACK on the Pipeline)`);
       data.properties[p.id] = p;
       linked.add(inst);
       streets.add(key);
@@ -2382,38 +2407,39 @@ async function runCamdenCardCleanup() {
     }
     return out;
   });
-  console.log(`Camden Log: added ${report.added.length} TRACK cards to Continue to Track` +
+  console.log(`${county.label} Log: added ${report.added.length} TRACK cards to Continue to Track` +
     (report.skippedNoAddress ? `, skipped ${report.skippedNoAddress} with no address` : '') +
     (report.skippedDuplicate ? `, skipped ${report.skippedDuplicate} already in the log by address` : ''));
 
   // 2) Linked cards: the log decides PURSUE / PASS / TRACK, and DOCS PULLED goes.
-  const data = await camdenLogStore.read();
-  const match = await camdenCourtMatcher();
-  const annotations = await readAnnotations();
+  const data = await county.logStore.read();
+  const match = await camdenCourtMatcher(county);
+  const annotations = await readAnnotations(county);
   let changed = 0;
   for (const p of Object.values(data.properties)) {
     const c = match(p);
     if (!c || !c.instrumentNumber) continue;
     if (dropCardTags(annotations, String(c.instrumentNumber), ['DOCS PULLED', 'TRACK', ...LOG_ONLY_TAGS])) changed++;
   }
-  if (changed) await writeAnnotations(annotations);
-  await camdenLogStore.update(d => { d.cardTagsCleanedV2 = new Date().toISOString(); });
-  console.log(`Camden Log: cleaned PURSUE / PASS / TRACK / DOCS PULLED tags on ${changed} linked cards`);
+  if (changed) await writeAnnotations(annotations, county);
+  await county.logStore.update(d => { d.cardTagsCleanedV2 = new Date().toISOString(); });
+  console.log(`${county.label} Log: cleaned PURSUE / PASS / TRACK / DOCS PULLED tags on ${changed} linked cards`);
 }
 
-app.post('/api/camden/log/identify', (req, res) => {
+app.post(COUNTY_API + '/log/identify', (req, res) => {
   const who = trackerIdentity(req.body?.user, req.body?.pin);
   if (who.error) return res.status(who.status).json({ error: who.error });
   res.json({ success: true, ...who });
 });
 
-app.get('/api/camden/log', async (req, res) => {
+app.get(COUNTY_API + '/log', async (req, res) => {
+  const county = countyOf(req);
   try {
-    try { await syncCamdenLogSheriffSales(); } catch (e) { console.warn('Camden Log sheriff sync failed:', e.message); }
-    try { await syncCamdenLogLienTypes(); } catch (e) { console.warn('Camden Log lien sync failed:', e.message); }
-    try { await cleanCamdenCardTagsOnce(); } catch (e) { console.warn('Camden card tag cleanup failed:', e.message); }
-    const data = await camdenLogStore.read();
-    const match = await camdenCourtMatcher();
+    try { await syncCamdenLogSheriffSales(county); } catch (e) { console.warn('Camden Log sheriff sync failed:', e.message); }
+    try { await syncCamdenLogLienTypes(county); } catch (e) { console.warn('Camden Log lien sync failed:', e.message); }
+    try { await cleanCamdenCardTagsOnce(county); } catch (e) { console.warn('Camden card tag cleanup failed:', e.message); }
+    const data = await county.logStore.read();
+    const match = await camdenCourtMatcher(county);
     res.json({
       settings: data.settings,
       users: TRACKER_USERS,
@@ -2430,13 +2456,14 @@ app.get('/api/camden/log', async (req, res) => {
   }
 });
 
-app.post('/api/camden/log/properties', requireTracker, async (req, res) => {
+app.post(COUNTY_API + '/log/properties', requireTracker, async (req, res) => {
+  const county = countyOf(req);
   try {
     const body = req.body || {};
     const now = new Date().toISOString();
     const p = blankProperty({ loggedBy: req.tracker.user, loggedAt: now });
     const { stage: _stage, pursue: _pursue, comment: _comment, allowDuplicate: _dup, ...fields } = body;
-    const ctxData = await camdenLogStore.read();
+    const ctxData = await county.logStore.read();
     const err = applyPatch(p, fields, req.tracker.user, { users: TRACKER_USERS, columns: ctxData.columns, signers: TRACKER_SIGNERS });
     if (err) return res.status(400).json({ error: err });
     if (!p.address) return res.status(400).json({ error: 'Address is required' });
@@ -2450,7 +2477,7 @@ app.post('/api/camden/log/properties', requireTracker, async (req, res) => {
     addCamdenLogHistory(p, req.tracker.user, `Logged into ${CAMDEN_LOG_STAGE_NAMES[p.stage]}`);
     const firstComment = String(body.comment || '').trim();
     if (firstComment) p.comments.push({ id: camdenLogId(), author: req.tracker.user, at: now, text: firstComment.slice(0, 5000), parentId: null });
-    const duplicate = await camdenLogStore.update(data => {
+    const duplicate = await county.logStore.update(data => {
       const key = camdenStreetKey(p.address);
       const dup = Object.values(data.properties).find(x => camdenStreetKey(x.address) === key);
       if (dup && !body.allowDuplicate) return dup;
@@ -2461,16 +2488,17 @@ app.post('/api/camden/log/properties', requireTracker, async (req, res) => {
     if (duplicate) {
       return res.status(409).json({ error: `${duplicate.address} is already in ${CAMDEN_LOG_STAGE_NAMES[duplicate.stage]}`, id: duplicate.id });
     }
-    try { await syncCamdenCardForStage(p, null); await clearDocsPulledForLogged(p); } catch (e) { console.warn('Camden card tag sync failed:', e.message); }
-    res.json({ property: withCourt(p, await camdenCourtMatcher()) });
+    try { await syncCamdenCardForStage(p, null, county); await clearDocsPulledForLogged(p, county); } catch (e) { console.warn('Camden card tag sync failed:', e.message); }
+    res.json({ property: withCourt(p, await camdenCourtMatcher(county)) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-app.patch('/api/camden/log/properties/:id', requireTracker, async (req, res) => {
+app.patch(COUNTY_API + '/log/properties/:id', requireTracker, async (req, res) => {
+  const county = countyOf(req);
   try {
-    const result = await camdenLogStore.update(data => {
+    const result = await county.logStore.update(data => {
       const p = data.properties[req.params.id];
       if (!p) return { status: 404, error: 'That property is no longer in the log' };
       const prevStage = p.stage;
@@ -2479,17 +2507,18 @@ app.patch('/api/camden/log/properties/:id', requireTracker, async (req, res) => 
       return { property: p, prevStage };
     });
     if (result.error) return res.status(result.status).json({ error: result.error });
-    try { await syncCamdenCardForStage(result.property, result.prevStage); } catch (e) { console.warn('Camden card tag sync failed:', e.message); }
-    res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
+    try { await syncCamdenCardForStage(result.property, result.prevStage, county); } catch (e) { console.warn('Camden card tag sync failed:', e.message); }
+    res.json({ property: withCourt(result.property, await camdenCourtMatcher(county)) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-app.post('/api/camden/log/properties/:id/signoff', requireTracker, requireSigner, async (req, res) => {
+app.post(COUNTY_API + '/log/properties/:id/signoff', requireTracker, requireSigner, async (req, res) => {
+  const county = countyOf(req);
   try {
     const undo = !!req.body?.undo;
-    const result = await camdenLogStore.update(data => {
+    const result = await county.logStore.update(data => {
       const p = data.properties[req.params.id];
       if (!p) return { status: 404, error: 'That property is no longer in the log' };
       if (undo) {
@@ -2509,18 +2538,19 @@ app.post('/api/camden/log/properties/:id/signoff', requireTracker, requireSigner
       return { property: p };
     });
     if (result.error) return res.status(result.status).json({ error: result.error });
-    res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
+    res.json({ property: withCourt(result.property, await camdenCourtMatcher(county)) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-app.post('/api/camden/log/properties/:id/comments', requireTracker, async (req, res) => {
+app.post(COUNTY_API + '/log/properties/:id/comments', requireTracker, async (req, res) => {
+  const county = countyOf(req);
   try {
     const textBody = String(req.body?.text || '').trim().slice(0, 5000);
     if (!textBody) return res.status(400).json({ error: 'Write something first' });
     const parentId = req.body?.parentId ? String(req.body.parentId) : null;
-    const result = await camdenLogStore.update(data => {
+    const result = await county.logStore.update(data => {
       const p = data.properties[req.params.id];
       if (!p) return { status: 404, error: 'That property is no longer in the log' };
       p.comments = p.comments || [];
@@ -2536,7 +2566,7 @@ app.post('/api/camden/log/properties/:id/comments', requireTracker, async (req, 
       return { property: p };
     });
     if (result.error) return res.status(result.status).json({ error: result.error });
-    res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
+    res.json({ property: withCourt(result.property, await camdenCourtMatcher(county)) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -2544,9 +2574,10 @@ app.post('/api/camden/log/properties/:id/comments', requireTracker, async (req, 
 
 // People delete their own comments; reviewers can delete any. Deleting a comment
 // removes its replies too.
-app.delete('/api/camden/log/properties/:id/comments/:commentId', requireTracker, async (req, res) => {
+app.delete(COUNTY_API + '/log/properties/:id/comments/:commentId', requireTracker, async (req, res) => {
+  const county = countyOf(req);
   try {
-    const result = await camdenLogStore.update(data => {
+    const result = await county.logStore.update(data => {
       const p = data.properties[req.params.id];
       if (!p) return { status: 404, error: 'That property is no longer in the log' };
       const c = (p.comments || []).find(x => x.id === req.params.commentId);
@@ -2557,28 +2588,30 @@ app.delete('/api/camden/log/properties/:id/comments/:commentId', requireTracker,
       return { property: p };
     });
     if (result.error) return res.status(result.status).json({ error: result.error });
-    res.json({ property: withCourt(result.property, await camdenCourtMatcher()) });
+    res.json({ property: withCourt(result.property, await camdenCourtMatcher(county)) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-app.delete('/api/camden/log/properties/:id', requireTracker, requireReviewer, async (req, res) => {
+app.delete(COUNTY_API + '/log/properties/:id', requireTracker, requireReviewer, async (req, res) => {
+  const county = countyOf(req);
   try {
-    await camdenLogStore.update(data => { delete data.properties[req.params.id]; });
+    await county.logStore.update(data => { delete data.properties[req.params.id]; });
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
-app.put('/api/camden/log/settings', requireTracker, requireReviewer, async (req, res) => {
+app.put(COUNTY_API + '/log/settings', requireTracker, requireReviewer, async (req, res) => {
+  const county = countyOf(req);
   try {
     const sellingPct = cleanPct(req.body?.sellingPct);
     const renoDefault = cleanNumber(req.body?.renoDefault);
     if (sellingPct === undefined || sellingPct === null) return res.status(400).json({ error: 'Selling costs must be a percent between 0 and 50' });
     if (renoDefault === undefined || renoDefault === null || renoDefault < 0) return res.status(400).json({ error: 'Reno budget must be a dollar amount' });
-    const settings = await camdenLogStore.update(data => {
+    const settings = await county.logStore.update(data => {
       data.settings = { sellingPct, renoDefault, updatedBy: req.tracker.user, updatedAt: new Date().toISOString() };
       return data.settings;
     });
@@ -2589,11 +2622,12 @@ app.put('/api/camden/log/settings', requireTracker, requireReviewer, async (req,
 });
 
 // Saves a dragged row order: ids top to bottom for the table being viewed.
-app.post('/api/camden/log/order', requireTracker, async (req, res) => {
+app.post(COUNTY_API + '/log/order', requireTracker, async (req, res) => {
+  const county = countyOf(req);
   try {
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, 5000) : null;
     if (!ids || !ids.length) return res.status(400).json({ error: 'No order sent' });
-    await camdenLogStore.update(data => {
+    await county.logStore.update(data => {
       ids.forEach((id, i) => { if (data.properties[id]) data.properties[id].rank = i; });
     });
     res.json({ success: true });
@@ -2603,10 +2637,11 @@ app.post('/api/camden/log/order', requireTracker, async (req, res) => {
 });
 
 // Reviewer-only: save the shared column layout (order, names, hidden, team columns).
-app.put('/api/camden/log/columns', requireTracker, requireReviewer, async (req, res) => {
+app.put(COUNTY_API + '/log/columns', requireTracker, requireReviewer, async (req, res) => {
+  const county = countyOf(req);
   try {
     if (!Array.isArray(req.body?.columns)) return res.status(400).json({ error: 'No columns sent' });
-    const columns = await camdenLogStore.update(data => {
+    const columns = await county.logStore.update(data => {
       data.columns = normalizeColumns(req.body.columns);
       return data.columns;
     });
@@ -2619,9 +2654,9 @@ app.put('/api/camden/log/columns', requireTracker, requireReviewer, async (req, 
 // Which Camden pipeline cases are already in the log: { instrumentNumber: { id, stage } }.
 // The Camden Pipeline cards use it to show "In Log" instead of "+ Log".
 // { instrumentNumber: { id, stage, visited } } for every case linked to the log.
-async function camdenLogCaseIndex() {
-  const data = await camdenLogStore.read();
-  const match = await camdenCourtMatcher();
+async function camdenLogCaseIndex(county = CAMDEN) {
+  const data = await county.logStore.read();
+  const match = await camdenCourtMatcher(county);
   const index = {};
   for (const p of Object.values(data.properties)) {
     const c = match(p);
@@ -2630,10 +2665,11 @@ async function camdenLogCaseIndex() {
   return index;
 }
 
-app.get('/api/camden/log/case-index', async (req, res) => {
+app.get(COUNTY_API + '/log/case-index', async (req, res) => {
+  const county = countyOf(req);
   try {
-    try { await cleanCamdenCardTagsOnce(); } catch (e) { console.warn('Camden card tag cleanup failed:', e.message); }
-    res.json({ index: await camdenLogCaseIndex() });
+    try { await cleanCamdenCardTagsOnce(county); } catch (e) { console.warn('Camden card tag cleanup failed:', e.message); }
+    res.json({ index: await camdenLogCaseIndex(county) });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -2649,14 +2685,15 @@ function camdenDocketLabel(docket) {
 // "+ Log" on a Camden Pipeline card: adds the case's property to the Log table with
 // the address, docket, case link and lien type filled in, or returns the entry that
 // is already there.
-app.post('/api/camden/log/from-case', requireTracker, async (req, res) => {
+app.post(COUNTY_API + '/log/from-case', requireTracker, async (req, res) => {
+  const county = countyOf(req);
   try {
     const inst = String(req.body?.instrumentNumber || '').trim();
-    const pipelineCases = await readCamdenCasesForLog();
+    const pipelineCases = await readCamdenCasesForLog(county);
     const c = pipelineCases.find(x => String(x.instrumentNumber) === inst);
-    if (!c) return res.status(404).json({ error: 'That case is not in the Camden pipeline' });
+    if (!c) return res.status(404).json({ error: `That case is not in the ${county.label} pipeline` });
     const address = String(req.body?.address || '').trim()
-      || (c.propertyAddress ? `${c.propertyAddress}, ${c.town || ''}, NJ`.replace(', , ', ', ') : '');
+      || (c.propertyAddress ? `${c.propertyAddress}, ${c.town || c.resolvedMunicipality || ''}, NJ`.replace(', , ', ', ') : '');
     if (!address) return res.status(400).json({ error: 'This case has no property address yet' });
 
     const match = buildCaseMatcher(pipelineCases);
@@ -2665,7 +2702,7 @@ app.post('/api/camden/log/from-case', requireTracker, async (req, res) => {
     const passing = req.body?.stage === 'pass';
     const passReason = String(req.body?.passReason || '').trim();
     const ctx = { users: TRACKER_USERS, columns: null, signers: TRACKER_SIGNERS };
-    const result = await camdenLogStore.update(data => {
+    const result = await county.logStore.update(data => {
       ctx.columns = data.columns;
       const key = camdenStreetKey(address);
       const existing = Object.values(data.properties).find(p => {
@@ -2677,7 +2714,7 @@ app.post('/api/camden/log/from-case', requireTracker, async (req, res) => {
         const prevStage = existing.stage;
         const err = applyPatch(existing, { stage: 'pass', passReason }, req.tracker.user, ctx);
         if (err) return { error: err };
-        addCamdenLogHistory(existing, req.tracker.user, 'Passed from the Camden Pipeline card');
+        addCamdenLogHistory(existing, req.tracker.user, `Passed from the ${county.label} Pipeline card`);
         return { property: existing, existing: true, prevStage };
       }
       if (passing) {
@@ -2693,7 +2730,7 @@ app.post('/api/camden/log/from-case', requireTracker, async (req, res) => {
         loggedBy: req.tracker.user,
         loggedAt: now
       });
-      addCamdenLogHistory(p, req.tracker.user, 'Logged from the Camden Pipeline card');
+      addCamdenLogHistory(p, req.tracker.user, `Logged from the ${county.label} Pipeline card`);
       p.rank = nextBottomRank(data.properties); // new properties go to the bottom
       if (passing) {
         const err = applyPatch(p, { stage: 'pass', passReason }, req.tracker.user, ctx);
@@ -2705,8 +2742,8 @@ app.post('/api/camden/log/from-case', requireTracker, async (req, res) => {
     if (result.error) return res.status(403).json({ error: result.error });
     if (!result.existing || result.prevStage) {
       try {
-        await clearDocsPulledForLogged(result.property);
-        await syncCamdenCardForStage(result.property, result.prevStage || null);
+        await clearDocsPulledForLogged(result.property, county);
+        await syncCamdenCardForStage(result.property, result.prevStage || null, county);
       } catch (e) { console.warn('Camden card tag sync failed:', e.message); }
     }
     res.json({ ...result, property: withCourt(result.property, match) });
@@ -2717,12 +2754,13 @@ app.post('/api/camden/log/from-case', requireTracker, async (req, res) => {
 
 // Reviewer-only: read the old Excel workbook (sent as base64) into the log.
 // Addresses already in the log are skipped, so running it twice adds nothing.
-app.post('/api/camden/log/import', requireTracker, requireReviewer, async (req, res) => {
+app.post(COUNTY_API + '/log/import', requireTracker, requireReviewer, async (req, res) => {
+  const county = countyOf(req);
   try {
     const b64 = String(req.body?.fileBase64 || '');
     if (!b64) return res.status(400).json({ error: 'No file received' });
     const buffer = Buffer.from(b64, 'base64');
-    const summary = await camdenLogStore.update(async data => {
+    const summary = await county.logStore.update(async data => {
       const { added, skipped } = await importCamdenWorkbook(buffer, { existing: Object.values(data.properties) });
       for (const p of added) data.properties[p.id] = p;
       const byStage = {};
@@ -3361,9 +3399,11 @@ ensureDataDir().then(() => {
     scheduleNightlySheriffScrape();   // 2 AM ET
     // First deploy (no outcome file yet) or a restart with pages still queued:
     // start the sheriff outcome batches a minute after boot instead of waiting for 5 AM.
-    readJsonFileSafe(SHERIFF_OUTCOMES_FILE, null).then(s => {
-      if (!s || (s.lastSummary && s.lastSummary.pending > 0)) setTimeout(afterSheriffScrape, 60 * 1000);
-    }).catch(() => {});
+    Promise.all(OUTCOME_COUNTIES.map(c => readJsonFileSafe(c.outcomesFile, null).then(s => ({ c, s }))))
+      .then(list => {
+        const due = list.filter(({ s }) => !s || (s.lastSummary && s.lastSummary.pending > 0)).map(({ c }) => c);
+        if (due.length) setTimeout(() => afterSheriffScrape(due), 60 * 1000);
+      }).catch(() => {});
     // scheduleNightlyPipelineScrape();  // 3 AM ET — disabled; pipeline scrape is run manually
   });
 });

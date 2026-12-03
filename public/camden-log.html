@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <script src="/theme.js"></script>
 <script src="/nav-access.js"></script>
+<script>
+/* One page, two logs: /camden-log.html and /burlington-log (same team, separate tables). */
+window.LOG_COUNTY = /^\/burlington/.test(location.pathname) ? "burlington" : "camden";
+window.COUNTY_LABEL = LOG_COUNTY === "burlington" ? "Burlington" : "Camden";
+window.LOG_API = "/api/" + LOG_COUNTY + "/log";
+window.PIPELINE_PATH = LOG_COUNTY === "burlington" ? "/burlington.html" : "/camden.html";
+</script>
 <script src="/camden-nav.js"></script>
 <title>Camden County Log | Blake Management</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -519,6 +526,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       <a href="/camden-log.html" data-tab="camden" class="active">Camden Log</a>
       <a href="/burlington.html" data-tab="burlington">Burlington Pipeline</a>
       <a href="/burlington-track" data-tab="burlington">Burlington Track</a>
+      <a href="/burlington-log" data-tab="burlington">Burlington Log</a>
     </nav>
   </div>
 </header>
@@ -665,7 +673,15 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 (function () {
   "use strict";
 
-  const ID_KEY = "camdenLogIdentity";
+  const ID_KEY = "camdenLogIdentity"; // who you are: shared by both logs (same team)
+  if (LOG_COUNTY !== "camden") {
+    document.title = COUNTY_LABEL + " County Log | Blake Management";
+    document.querySelectorAll(".login-box h2, .topbar h1").forEach(el => { el.textContent = COUNTY_LABEL + " County Log"; });
+    const pt = document.querySelector(".page-title"); if (pt) pt.innerHTML = COUNTY_LABEL + " County &mdash; Property Log";
+    document.querySelectorAll(".nav-links a").forEach(a => a.classList.toggle("active", a.getAttribute("href") === "/" + LOG_COUNTY + "-log"));
+    // The Excel import is the old Camden workbook.
+    // (renderWho keeps its button hidden here)
+  }
   const POLL_MS = 30000;
 
   let data = null;           // { settings, users, reviewers, pinUsers, stages, properties }
@@ -703,7 +719,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
   try { me = JSON.parse(localStorage.getItem(ID_KEY) || "null"); } catch (e) { me = null; }
   function saveMe() { try { me ? localStorage.setItem(ID_KEY, JSON.stringify(me)) : localStorage.removeItem(ID_KEY); } catch (e) {} }
-  try { stage = sessionStorage.getItem("camdenLogStage") || "log"; } catch (e) {}
+  try { stage = sessionStorage.getItem(LOG_COUNTY + "LogStage") || "log"; } catch (e) {}
   // Column widths are per viewer (screens differ), kept in this browser only.
   const WIDTH_KEY = "camdenLogColWidths";
   let colWidths = {};
@@ -731,7 +747,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     return out;
   }
   async function load() {
-    data = await api("GET", "/api/camden/log");
+    data = await api("GET", LOG_API);
     if (!data.stages.some(s => s.id === stage) && !(stage.startsWith("visit:") && data.users.includes(stage.slice(6)))) stage = "log";
     if (me) me.reviewer = data.reviewers.includes(me.user);
     renderAll();
@@ -750,7 +766,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (!needMe()) return null;
     const before = prop(id) ? prop(id).stage : null;
     try {
-      const { property } = await api("PATCH", "/api/camden/log/properties/" + id, body);
+      const { property } = await api("PATCH", LOG_API + "/properties/" + id, body);
       replaceProperty(property);
       renderAll();
       return property;
@@ -790,7 +806,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     profit: { label: "Profit", cls: "r num", get: p => calc(p).profit, html: p => { const v = calc(p).profit; return v == null ? "" : '<span class="' + (v < 0 ? "money-neg" : "money-pos") + '">' + money(v) + "</span>"; } },
     acq: { label: "Acq. cost", cls: "r num", get: p => calc(p).acq, html: p => money(calc(p).acq) },
     stage: { label: "Table", get: p => data.stages.findIndex(s => s.id === p.stage), html: p => '<span class="stage-pill" style="background:' + stageColor(p.stage) + '">' + esc(stageName(p.stage)) + "</span>", edit: { kind: "stage" } },
-    lien: { label: "Lien", get: p => p.lienType, html: p => (p.court && p.court.plaintiffType ? '<span title="From the Camden Pipeline case">' + esc(p.lienType) + "</span>" : (esc(p.lienType) || addHint())), edit: { kind: "text", field: "lienType", list: "lienTypes" } },
+    lien: { label: "Lien", get: p => p.lienType, html: p => (p.court && p.court.plaintiffType ? '<span title="From the ' + COUNTY_LABEL + ' Pipeline case">' + esc(p.lienType) + "</span>" : (esc(p.lienType) || addHint())), edit: { kind: "text", field: "lienType", list: "lienTypes" } },
     court: { label: "Docket", get: p => p.court ? sortDate(p.court.latestActionDate) : null, html: p => courtCell(p), edit: { kind: "text", field: "docket" } },
     logged: { label: "Logged", get: p => sortDate(p.loggedAt || p.createdAt), html: p => stamp(p.loggedBy, p.loggedAt) },
     signoff: { label: "Sign-off", get: p => p.signedOffAt ? sortDate(p.signedOffAt) : 0, html: p => p.signedOffAt ? stamp(p.signedOffBy, p.signedOffAt) : (canSign() ? '<button class="btn small good" data-signoff="' + p.id + '">Sign off</button>' : '<span class="pending">Pending</span>') },
@@ -996,16 +1012,16 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   }
   // Opens the property's card on the Camden Pipeline (pinned to the top), in a new tab.
   function cardLink(inst, compact) {
-    const href = "/camden.html?case=" + encodeURIComponent(inst);
+    const href = PIPELINE_PATH + "?case=" + encodeURIComponent(inst);
     return compact
-      ? ' <a class="card-link" href="' + href + '" target="camden-pipeline" data-nolink data-cardnav="' + esc(inst) + '" title="Open this card on the Camden Pipeline">↗</a>'
-      : '<a class="btn small" href="' + href + '" target="camden-pipeline" data-cardnav="' + esc(inst) + '" style="text-decoration:none">Open card on Camden Pipeline ↗</a>';
+      ? ' <a class="card-link" href="' + href + '" target="' + LOG_COUNTY + '-pipeline" data-nolink data-cardnav="' + esc(inst) + '" title="Open this card on the ' + COUNTY_LABEL + ' Pipeline">↗</a>'
+      : '<a class="btn small" href="' + href + '" target="' + LOG_COUNTY + '-pipeline" data-cardnav="' + esc(inst) + '" style="text-decoration:none">Open card on ' + COUNTY_LABEL + ' Pipeline ↗</a>';
   }
   function docketHistoryHtml(p, limit) {
     const c = p.court;
     const hist = (c && c.history) || [];
     if (!hist.length) {
-      return '<div class="peek-more">' + (c ? "No filings pulled yet. Run the court status script on the Camden Pipeline page." : "No Camden pipeline case linked, so no filing history.") + "</div>";
+      return '<div class="peek-more">' + (c ? "No filings pulled yet. Run the court status script on the " + COUNTY_LABEL + " Pipeline page." : "No " + COUNTY_LABEL + " pipeline case linked, so no filing history.") + "</div>";
     }
     const shown = limit ? hist.slice(0, limit) : hist;
     return shown.map(a => '<div class="dk-row"><span class="dk-date">' + esc(a.date) + '</span><span class="dk-text">' + esc(a.text) + "</span></div>").join("") +
@@ -1149,7 +1165,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     const chip = $("whoChip");
     if (!me) { chip.innerHTML = '<button class="btn" id="whoOpen">Pick who you are</button>'; }
     else chip.innerHTML = '<span class="who">' + avatar(me.user) + "<b>" + esc(me.user) + '</b><button class="linkish" id="whoOpen">Switch</button></span>';
-    $("importBtn").style.display = me && me.reviewer ? "" : "none";
+    $("importBtn").style.display = me && me.reviewer && LOG_COUNTY === "camden" ? "" : "none";
     $("columnsBtn").style.display = me && me.reviewer ? "" : "none";
   }
 
@@ -1243,12 +1259,12 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
           "<div>" + esc(court.plaintiff) + " v. " + esc(court.defendant) + "</div>" +
           '<div class="action"><b>Latest action</b> ' + (court.latestActionDate ? '<span class="' + (court.actionChanged ? "court-new" : "") + '">' + esc(court.latestActionDate) + (court.actionChanged ? " · new" : "") + "</span>" : "") +
           (court.actionCount ? ' <span class="small">(' + court.actionCount + " total)</span>" : "") +
-          "<div>" + esc(court.latestActionText || "No court actions pulled yet. Run the court status script on the Camden Pipeline page.") + "</div></div>" +
+          "<div>" + esc(court.latestActionText || "No court actions pulled yet. Run the court status script on the " + COUNTY_LABEL + " Pipeline page.") + "</div></div>" +
           ((court.history || []).length ? '<details><summary>Docket history (' + court.history.length + ' filings)</summary><div class="dk-list">' + docketHistoryHtml(p) + "</div></details>" : "") +
           '<div style="margin-top:8px">' + cardLink(court.instrumentNumber) + "</div>" +
           '<div class="small" style="margin-top:8px">' + (court.auto ? "Matched automatically by address (" + esc(court.caseAddress) + "). " : "Linked by hand. ") +
           '<button class="linkish" data-unlink="' + p.id + '">Not this case</button> · <button class="linkish" data-relink="' + p.id + '">Use a different case #</button></div></div>'
-      : '<div class="court"><div class="small">' + (p.caseLink === "none" ? "Marked as having no pipeline case. " : (p.caseLink ? "Case " + esc(p.caseLink) + " isn't in the Camden pipeline data. " : "No Camden pipeline case matched this address. ")) + "</div>" +
+      : '<div class="court"><div class="small">' + (p.caseLink === "none" ? "Marked as having no pipeline case. " : (p.caseLink ? "Case " + esc(p.caseLink) + " isn't in the " + COUNTY_LABEL + " pipeline data. " : "No " + COUNTY_LABEL + " pipeline case matched this address. ")) + "</div>" +
           '<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="caseInput" placeholder="Instrument #"><button class="btn small" data-setcase="' + p.id + '">Link case</button>' +
           (p.caseLink ? '<button class="linkish" data-autocase="' + p.id + '">Match by address again</button>' : "") + "</div></div>";
 
@@ -1319,7 +1335,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
         '<div class="section"><h3>Details</h3><div class="grid two">' +
           textField(p, "timeSensitivity", "Stage", { wide: true, ph: "Writ 11/20, final judgment, no update since May…" }) +
-          textField(p, "lienType", "Tax or mortgage?", p.court && p.court.plaintiffType ? { readonly: true, hint: "From the Camden Pipeline case" } : { list: "lienTypes" }) +
+          textField(p, "lienType", "Tax or mortgage?", p.court && p.court.plaintiffType ? { readonly: true, hint: "From the " + COUNTY_LABEL + " Pipeline case" } : { list: "lienTypes" }) +
           textField(p, "docket", "Docket #", { ph: "e.g. F-012345-26" }) +
           textField(p, "sheriffSaleDate", "Sheriff sale date", { ph: "1/6/2027 or none yet", hint: sheriffNote(p) }) +
           numField(p, "upsetPrice", "Upset price") +
@@ -1361,7 +1377,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (!needMe()) return;
     try {
       const before = prop(id) ? prop(id).stage : null;
-      const { property } = await api("POST", "/api/camden/log/properties/" + id + "/signoff", { undo: !!undo });
+      const { property } = await api("POST", LOG_API + "/properties/" + id + "/signoff", { undo: !!undo });
       replaceProperty(property); renderAll();
       if (undo && before !== property.stage) toast("Sign-off removed. Moved back to To Review");
     } catch (e) { toast(e.message, true); }
@@ -1369,7 +1385,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   async function postComment(text, parentId) {
     if (!needMe() || !text.trim()) return false;
     try {
-      const { property } = await api("POST", "/api/camden/log/properties/" + openId + "/comments", { text, parentId: parentId || null });
+      const { property } = await api("POST", LOG_API + "/properties/" + openId + "/comments", { text, parentId: parentId || null });
       replaceProperty(property); renderAll(); renderDrawer();
       return true;
     } catch (e) { toast(e.message, true); return false; }
@@ -1416,7 +1432,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
     if (edit.kind === "checkbox") { saveCell(p.id, edit, !cur); return; }
     if (edit.kind === "goback") { openFlagPopAt(td, p); return; }
-    if (col.key === "lien" && p.court && p.court.plaintiffType) { toast("Lien comes from the Camden Pipeline case for this property"); return; }
+    if (col.key === "lien" && p.court && p.court.plaintiffType) { toast("Lien comes from the " + COUNTY_LABEL + " Pipeline case for this property"); return; }
 
     const el = document.createElement("div");
     el.className = "pop";
@@ -1443,7 +1459,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
         if (!text) return;
         closePop();
         try {
-          const { property } = await api("POST", "/api/camden/log/properties/" + p.id + "/comments", { text });
+          const { property } = await api("POST", LOG_API + "/properties/" + p.id + "/comments", { text });
           replaceProperty(property); renderAll();
           toast("Note posted");
         } catch (err) { toast(err.message, true); }
@@ -1595,7 +1611,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     $("colSave").addEventListener("click", async () => {
       if (colDraft.some(c => c.custom && !String(c.name || "").trim())) { $("colErr").textContent = "Every column needs a name"; return; }
       try {
-        const r = await api("PUT", "/api/camden/log/columns", { columns: colDraft });
+        const r = await api("PUT", LOG_API + "/columns", { columns: colDraft });
         data.columns = r.columns;
         hideModal("columnsModal");
         renderAll();
@@ -1620,7 +1636,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (!pendingCase || !me) return;
     const body = pendingCase; pendingCase = null;
     try {
-      const r = await api("POST", "/api/camden/log/from-case", body);
+      const r = await api("POST", LOG_API + "/from-case", body);
       replaceProperty(r.property);
       stage = r.property.stage; rememberStage();
       renderAll(); openDrawer(r.property.id);
@@ -1651,7 +1667,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     list.splice(to, 0, moved);
     list.forEach((p, i) => { p.rank = i; });
     renderTable();
-    try { await api("POST", "/api/camden/log/order", { ids: list.map(p => p.id) }); }
+    try { await api("POST", LOG_API + "/order", { ids: list.map(p => p.id) }); }
     catch (e) { toast(e.message, true); load().catch(() => {}); }
   }
   function dropOnTab(dragId, view) {
@@ -1681,7 +1697,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     const old = data.columns;
     data.columns = cols;
     renderTable();
-    try { const r = await api("PUT", "/api/camden/log/columns", { columns: cols }); data.columns = r.columns; }
+    try { const r = await api("PUT", LOG_API + "/columns", { columns: cols }); data.columns = r.columns; }
     catch (e) { data.columns = old; renderTable(); toast(e.message, true); }
   }
 
@@ -1907,7 +1923,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (!pickedUser) { $("whoErr").textContent = "Pick your initials"; return; }
     const pin = $("pinInput").value;
     try {
-      const r = await fetch("/api/camden/log/identify", { method: "POST", headers: { "Content-Type": "application/json", "X-Auth-Token": siteAuth.get() }, body: JSON.stringify({ user: pickedUser, pin }) });
+      const r = await fetch(LOG_API + "/identify", { method: "POST", headers: { "Content-Type": "application/json", "X-Auth-Token": siteAuth.get() }, body: JSON.stringify({ user: pickedUser, pin }) });
       const out = await r.json().catch(() => ({}));
       if (!r.ok) { $("whoErr").textContent = out.error || "Could not check that"; return; }
       me = { user: out.user, pin: pin || "", reviewer: out.reviewer };
@@ -1935,7 +1951,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     };
     if (!body.address.trim()) { $("addErr").textContent = "Address is required"; return; }
     try {
-      const { property } = await api("POST", "/api/camden/log/properties", body);
+      const { property } = await api("POST", LOG_API + "/properties", body);
       replaceProperty(property);
       hideModal("addModal");
       stage = property.stage; rememberStage();
@@ -1957,7 +1973,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     $("importGo").disabled = true; $("importGo").textContent = "Importing…";
     try {
       const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(file); });
-      const out = await api("POST", "/api/camden/log/import", { fileBase64: b64 });
+      const out = await api("POST", LOG_API + "/import", { fileBase64: b64 });
       const parts = Object.entries(out.byStage || {}).map(([k, n]) => n + " to " + stageName(k));
       $("importResult").innerHTML = "<b>Added " + out.added + " properties</b>" + (parts.length ? " (" + esc(parts.join(", ")) + ")" : "") + "." +
         (out.skipped && out.skipped.length ? "<details style='margin-top:6px'><summary>Skipped " + out.skipped.length + "</summary><ul>" +
@@ -1967,7 +1983,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     $("importGo").disabled = false; $("importGo").textContent = "Import";
   }
 
-  function rememberStage() { try { sessionStorage.setItem("camdenLogStage", stage); } catch (e) {} }
+  function rememberStage() { try { sessionStorage.setItem(LOG_COUNTY + "LogStage", stage); } catch (e) {} }
 
   // ---------- events ----------
   function wire() {
@@ -2038,7 +2054,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       if (t.closest("[data-unlink]")) return patch(p.id, { caseLink: "none" });
       if (t.closest("[data-autocase]")) return patch(p.id, { caseLink: null });
       if (t.closest("[data-relink]")) {
-        const v = prompt("Camden pipeline instrument number for this property:", p.court ? p.court.instrumentNumber : "");
+        const v = prompt(COUNTY_LABEL + " pipeline instrument number for this property:", p.court ? p.court.instrumentNumber : "");
         if (v && v.trim()) patch(p.id, { caseLink: v.trim() });
         return;
       }
@@ -2057,13 +2073,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       const dc = t.closest("[data-delc]");
       if (dc) {
         if (!confirm("Delete this comment" + ((p.comments || []).some(x => x.parentId === dc.dataset.delc) ? " and its replies" : "") + "?")) return;
-        api("DELETE", "/api/camden/log/properties/" + p.id + "/comments/" + dc.dataset.delc)
+        api("DELETE", LOG_API + "/properties/" + p.id + "/comments/" + dc.dataset.delc)
           .then(r => { replaceProperty(r.property); renderAll(); renderDrawer(); }).catch(err => toast(err.message, true));
         return;
       }
       if (t.closest("[data-delete]")) {
         if (!confirm("Delete " + p.address + " and all its comments? This can't be undone.")) return;
-        api("DELETE", "/api/camden/log/properties/" + p.id).then(() => {
+        api("DELETE", LOG_API + "/properties/" + p.id).then(() => {
           data.properties = data.properties.filter(x => x.id !== p.id); closeDrawer(); renderAll(); toast("Deleted");
         }).catch(err => toast(err.message, true));
       }
@@ -2104,7 +2120,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       if (e.target.closest("#asEdit")) { editingAssumptions = true; renderAssumptions(); }
       if (e.target.closest("#asCancel")) { editingAssumptions = false; renderAssumptions(); }
       if (e.target.closest("#asSave")) {
-        api("PUT", "/api/camden/log/settings", { sellingPct: $("asPct").value, renoDefault: $("asReno").value })
+        api("PUT", LOG_API + "/settings", { sellingPct: $("asPct").value, renoDefault: $("asReno").value })
           .then(r => { data.settings = r.settings; editingAssumptions = false; renderAll(); toast("Assumptions saved"); })
           .catch(err => toast(err.message, true));
       }
@@ -2209,7 +2225,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       if (r.status === 401) return "denied";
       if (!r.ok) return "offline";
       return r.json().then(function (d) {
-        return Array.isArray(d.tabs) && d.tabs.indexOf("camden") !== -1 ? "ok" : "notab";
+        return Array.isArray(d.tabs) && d.tabs.indexOf(window.LOG_COUNTY) !== -1 ? "ok" : "notab";
       });
     }).catch(function () { return "offline"; });
   }
@@ -2225,7 +2241,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     err.style.display = "none";
     check(password).then(function (result) {
       if (result === "ok") { siteAuth.set(password); open(password); }
-      else showLogin(result === "notab" ? "This password cannot open the Camden tabs"
+      else showLogin(result === "notab" ? "This password cannot open the " + window.COUNTY_LABEL + " tabs"
         : result === "offline" ? "Could not reach the server, try again" : "Invalid password");
     });
   };
@@ -2236,7 +2252,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   check(saved).then(function (result) {
     if (result === "ok") open(saved);
     else if (result === "denied") { siteAuth.clear(); showLogin(); }
-    else showLogin(result === "notab" ? "This password cannot open the Camden tabs" : "Could not reach the server, try again");
+    else showLogin(result === "notab" ? "This password cannot open the " + window.COUNTY_LABEL + " tabs" : "Could not reach the server, try again");
   });
 })();
 </script>

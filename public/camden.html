@@ -1027,6 +1027,7 @@
                     <a href="/camden-log.html" data-tab="camden">Camden Log</a>
                     <a href="/burlington.html" data-tab="burlington">Burlington Pipeline</a>
                     <a href="/burlington-track" data-tab="burlington">Burlington Track</a>
+                    <a href="/burlington-log" data-tab="burlington">Burlington Log</a>
                 </nav>
             </div>
         </header>
@@ -1346,27 +1347,29 @@
         let authToken = siteAuth.get();
 
         // One page, two counties: /camden.html + /camden-track and /burlington.html +
-        // /burlington-track. Data comes from /api/<county>; only Camden has the Camden Log.
+        // /burlington-track. Data comes from /api/<county>; each county has its own Log.
         const PIPELINE_COUNTY = /^\/burlington/.test(location.pathname) ? 'burlington' : 'camden';
         const COUNTY = {
             camden: {
                 label: 'Camden', hasLog: true, sheriffCounty: 'Camden',
-                pipelinePath: '/camden.html', trackPath: '/camden-track',
+                pipelinePath: '/camden.html', trackPath: '/camden-track', logPath: '/camden-log.html',
                 mapView: { center: [39.86, -75.0], zoom: 10 }, storagePrefix: 'camden'
             },
             burlington: {
-                label: 'Burlington', hasLog: false, sheriffCounty: 'Burlington',
-                pipelinePath: '/burlington.html', trackPath: '/burlington-track',
+                label: 'Burlington', hasLog: true, sheriffCounty: 'Burlington',
+                pipelinePath: '/burlington.html', trackPath: '/burlington-track', logPath: '/burlington-log',
                 mapView: { center: [39.93, -74.72], zoom: 10 }, storagePrefix: 'burlington'
             }
         }[PIPELINE_COUNTY];
         const API = '/api/' + PIPELINE_COUNTY;
+        const LOG_NAME = COUNTY.label + ' Log'; // "Camden Log" / "Burlington Log"
         if (PIPELINE_COUNTY !== 'camden') {
             document.title = COUNTY.label + ' County Pipeline | Blake Management';
             const setText = (sel, html) => { const el = document.querySelector(sel); if (el) el.innerHTML = html; };
             setText('.login-subtitle', COUNTY.label + ' County Pipeline');
             setText('.page-title', COUNTY.label + ' County &mdash; Lis Pendens Pipeline');
             setText('#uploadSection h3', 'Upload ' + COUNTY.label + ' County Lis Pendens CSV');
+            setText('.pass-modal-note', 'It goes into the ' + LOG_NAME + '&rsquo;s Pass table with this reason. Only GC or BC can pass.');
             setText('#uploadSection p', 'Export the Lis Pendens filings from the ' + COUNTY.label + ' County Clerk&rsquo;s records search. Upload the whole file each time: court status, tags, notes and resolved addresses carry over.');
             document.querySelectorAll('.nav-links a').forEach(a => {
                 a.classList.toggle('active', a.getAttribute('href') === COUNTY.pipelinePath);
@@ -1761,7 +1764,7 @@
         // of its municipality, so a case with no usable place name falls back
         // to the municipality exactly as the card does.
         function townFilterName(c) {
-            const town = String(c.town || '').trim().toUpperCase();
+            const town = String(c.town || c.resolvedMunicipality || '').trim().toUpperCase();
             const sub = getSubtown(c).trim().toUpperCase();
             const name = sub || town;
             return TOWN_FILTER_MERGES[name] || name;
@@ -2272,10 +2275,10 @@
                 { color: MAP_COLORS.TAX_LIEN, label: 'Tax lien' },
                 { color: MAP_COLORS.inactive, label: 'Closed, sheriff sale run, or other' },
                 { color: MAP_TAG_COLORS[0][1], label: 'Visited' },
-                { color: MAP_TAG_COLORS[1][1], label: COUNTY.hasLog ? 'Pursue (Camden Log)' : 'Pursue' },
+                { color: MAP_TAG_COLORS[1][1], label: COUNTY.hasLog ? 'Pursue (' + LOG_NAME + ')' : 'Pursue' },
                 { color: '#0D9488', label: 'Pursue + visited' },
                 { color: '#6B1414', label: 'Pass + visited' },
-                { color: MAP_TAG_COLORS[2][1], label: COUNTY.hasLog ? 'Pass (Camden Log)' : 'Pass' },
+                { color: MAP_TAG_COLORS[2][1], label: COUNTY.hasLog ? 'Pass (' + LOG_NAME + ')' : 'Pass' },
                 { color: MAP_TAG_COLORS[3][1], label: 'Docs pulled' }
             ],
             onChange: onCamdenMapChange,
@@ -2401,7 +2404,7 @@
                 camdenPinnedCase = String(payload.inst).replace(/[^\w.\-]/g, '');
                 camdenPinFromLog = true;
                 camdenLogCardScrolled = false;
-                history.replaceState(null, '', '/camden.html?case=' + encodeURIComponent(camdenPinnedCase));
+                history.replaceState(null, '', COUNTY.pipelinePath + '?case=' + encodeURIComponent(camdenPinnedCase));
                 loadData(false);
                 return true;
             });
@@ -2459,7 +2462,7 @@
                 setTimeout(() => first.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
             }
             first.insertAdjacentHTML('afterbegin',
-                '<div class="map-pin-bar"><span>' + (camdenPinFromLog ? 'Opened from the Camden Log' : 'Selected on the map') + '</span>' +
+                '<div class="map-pin-bar"><span>' + (camdenPinFromLog ? 'Opened from the ' + LOG_NAME : 'Selected on the map') + '</span>' +
                 '<button type="button" onclick="unpinMapCard()" title="Put this card back in its place">&#10005;</button></div>');
         }
 
@@ -3355,7 +3358,8 @@
 
         function createCard(c, repeatCount = 1, onSheriffSale = false, sheriffOutcome = null) {
             const address = c.propertyAddress || 'Address pending';
-            const town = c.town || '';
+            // A few clerk rows have no town; the parcel lookup's municipality fills in.
+            const town = c.town || c.resolvedMunicipality || '';
             // Show the USPS place ("BLACKWOOD") over the Clerk's township
             // ("GLOUCESTER TWP") where MOD-IV gave us one. c.town stays the
             // filter and grouping key, so the Town dropdown is unaffected.
@@ -3829,7 +3833,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         function logButtonHtml(inst, address) {
             if (!COUNTY.hasLog) return '';
             const hit = logIndex && logIndex[inst];
-            return `<button type="button" class="log-btn${hit ? ' in-log' : ''}" data-log-for="${inst}" data-addr="${escHtml(address || '')}" onclick="logCase(this)" title="${hit ? 'Open this property in the Camden Log' : 'Add this property to the Camden Log'}">${hit ? 'In Log ↗' : '+ Log'}</button>`;
+            return `<button type="button" class="log-btn${hit ? ' in-log' : ''}" data-log-for="${inst}" data-addr="${escHtml(address || '')}" onclick="logCase(this)" title="${hit ? 'Open this property in the ' + LOG_NAME : 'Add this property to the ' + LOG_NAME}">${hit ? 'In Log ↗' : '+ Log'}</button>`;
         }
         function refreshLogStatus() {
             document.querySelectorAll('[data-tags-for]').forEach(el => {
@@ -3844,13 +3848,13 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
                 const hit = logIndex && logIndex[b.dataset.logFor];
                 b.classList.toggle('in-log', !!hit);
                 b.textContent = hit ? 'In Log ↗' : '+ Log';
-                b.title = hit ? 'Open this property in the Camden Log' : 'Add this property to the Camden Log';
+                b.title = hit ? 'Open this property in the ' + LOG_NAME : 'Add this property to the ' + LOG_NAME;
             });
         }
         function loadLogIndex() {
             if (!COUNTY.hasLog) return Promise.resolve();
             if (logIndexLoading) return logIndexLoading;
-            logIndexLoading = fetch('/api/camden/log/case-index', { headers: { 'X-Auth-Token': authToken } })
+            logIndexLoading = fetch(API + '/log/case-index', { headers: { 'X-Auth-Token': authToken } })
                 .then(r => r.ok ? r.json() : null)
                 .then(d => { if (d && d.index) { logIndex = d.index; refreshLogButtons(); refreshLogStatus(); } })
                 .catch(() => {})
@@ -3860,17 +3864,17 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         async function logCase(btn) {
             const inst = btn.dataset.logFor;
             const hit = logIndex && logIndex[inst];
-            if (hit) { CamdenNav.open('log', { open: hit.id }, '/camden-log.html?open=' + encodeURIComponent(hit.id)); return; }
+            if (hit) { CamdenNav.open('log', { open: hit.id }, COUNTY.logPath + '?open=' + encodeURIComponent(hit.id)); return; }
             let who = null;
             try { who = JSON.parse(localStorage.getItem('camdenLogIdentity') || 'null'); } catch (e) {}
-            const viaLogPage = () => CamdenNav.open('log', { case: inst, address: btn.dataset.addr || '' }, '/camden-log.html?case=' + encodeURIComponent(inst) + '&address=' + encodeURIComponent(btn.dataset.addr || ''));
+            const viaLogPage = () => CamdenNav.open('log', { case: inst, address: btn.dataset.addr || '' }, COUNTY.logPath + '?case=' + encodeURIComponent(inst) + '&address=' + encodeURIComponent(btn.dataset.addr || ''));
             // Not picked a name on the log page yet: let the log page ask, then add it.
             if (!who || !who.user) { viaLogPage(); return; }
             btn.disabled = true;
             try {
                 const headers = { 'Content-Type': 'application/json', 'X-Auth-Token': authToken, 'X-Tracker-User': who.user };
                 if (who.pin) headers['X-Tracker-Pin'] = who.pin;
-                const r = await fetch('/api/camden/log/from-case', { method: 'POST', headers, body: JSON.stringify({ instrumentNumber: inst, address: btn.dataset.addr || '' }) });
+                const r = await fetch(API + '/log/from-case', { method: 'POST', headers, body: JSON.stringify({ instrumentNumber: inst, address: btn.dataset.addr || '' }) });
                 const out = await r.json().catch(() => ({}));
                 if (r.status === 401 || r.status === 403) { viaLogPage(); return; }
                 if (!r.ok) { alert(out.error || 'Could not add it to the log'); return; }
@@ -4040,8 +4044,8 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             const labels = [];
             if (LOG_STATUS_PILL[hit.stage]) labels.push(LOG_STATUS_PILL[hit.stage]);
             if (hit.visited) labels.push('VISITED');
-            const href = '/camden-log.html?open=' + encodeURIComponent(hit.id);
-            return labels.map(l => `<a class="tag-pill log-status" href="${href}" target="camden-log" data-lognav="${hit.id}" title="Set in the Camden Log. Open it there to change">${l}</a>`).join('');
+            const href = COUNTY.logPath + '?open=' + encodeURIComponent(hit.id);
+            return labels.map(l => `<a class="tag-pill log-status" href="${href}" target="${PIPELINE_COUNTY}-log" data-lognav="${hit.id}" title="Set in the ${LOG_NAME}. Open it there to change">${l}</a>`).join('');
         }
         function buildTagAreaHtml(instrumentNumber, tags) {
             // A VISITED from the log replaces a hand-typed one, so it shows once.
@@ -4089,12 +4093,12 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         function openPassModal(instrumentNumber) {
             const c = findCachedCase(instrumentNumber);
             const hit = logIndex && logIndex[instrumentNumber];
-            if (hit && hit.stage === 'pass') { alert('Already in Pass in the Camden Log.'); return; }
-            if (!c || !c.propertyAddress) { alert('This case has no property address yet, so it can’t go in the Camden Log. Resolve the address first.'); return; }
+            if (hit && hit.stage === 'pass') { alert('Already in Pass in the ' + LOG_NAME + '.'); return; }
+            if (!c || !c.propertyAddress) { alert('This case has no property address yet, so it can’t go in the ' + LOG_NAME + '. Resolve the address first.'); return; }
             passModalCase = instrumentNumber;
             const btn = document.querySelector(`.log-btn[data-log-for="${instrumentNumber}"]`);
             const address = (btn && btn.dataset.addr) || `${c.propertyAddress}, ${c.town || ''}, NJ`;
-            document.getElementById('passModalAddr').textContent = address + (hit ? ' (already in the Camden Log)' : '');
+            document.getElementById('passModalAddr').textContent = address + (hit ? ' (already in the ' + LOG_NAME + ')' : '');
             document.getElementById('passModalAddr').dataset.addr = address;
             document.getElementById('passModalReason').value = '';
             document.getElementById('passModalErr').textContent = '';
@@ -4116,7 +4120,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             try { localStorage.setItem('camdenLogIdentity', JSON.stringify({ user: who })); } catch (e) {}
             go.disabled = true;
             try {
-                const r = await fetch('/api/camden/log/from-case', {
+                const r = await fetch(API + '/log/from-case', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-Auth-Token': authToken, 'X-Tracker-User': who },
                     body: JSON.stringify({ instrumentNumber: inst, address: document.getElementById('passModalAddr').dataset.addr, stage: 'pass', passReason: document.getElementById('passModalReason').value })

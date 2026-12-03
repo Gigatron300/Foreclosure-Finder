@@ -8,8 +8,11 @@
 // by hand gets a short notice here instead.
 // If no tab answers, one named tab is opened and reused from then on.
 (function () {
-    var ch = typeof BroadcastChannel === 'function' ? new BroadcastChannel('camden-nav') : null;
-    var LABEL = { pipeline: 'Camden Pipeline', log: 'Camden Log' };
+    // Camden and Burlington each pair their own Pipeline and Log tabs.
+    var PREFIX = location.pathname.indexOf('/burlington') === 0 ? 'burlington' : 'camden';
+    var COUNTY_NAME = PREFIX === 'burlington' ? 'Burlington' : 'Camden';
+    var ch = typeof BroadcastChannel === 'function' ? new BroadcastChannel(PREFIX + '-nav') : null;
+    var LABEL = { pipeline: COUNTY_NAME + ' Pipeline', log: COUNTY_NAME + ' Log' };
     var refs = {};          // tabs this page opened, by target, so they can be focused
     var myTarget = null;
     var handler = null;
@@ -51,16 +54,16 @@
     // A tab may switch to another tab it's connected to: one it opened, or the one
     // that opened it. Unconnected tabs (both opened by hand) can't, by browser rule.
     function connected(target) {
-        var name = 'camden-' + target;
+        var name = PREFIX + '-' + target;
         var ref = refs[target];
         if (ref && !ref.closed) return true;
         try { if (window.opener && !window.opener.closed && window.opener.name === name) return true; } catch (e) {}
-        try { return sessionStorage.getItem('camdenNavOpened-' + target) === '1'; } catch (e) { return false; }
+        try { return sessionStorage.getItem(PREFIX + 'NavOpened-' + target) === '1'; } catch (e) { return false; }
     }
     // Brings the named tab forward without reloading it. If the browser can't find
     // it after all, the blank tab it made is closed again and we report failure.
     function bringForward(target) {
-        var name = 'camden-' + target;
+        var name = PREFIX + '-' + target;
         var w = null;
         try { w = window.open('', name); } catch (e) { w = null; }
         if (!w || w === window) return false;
@@ -75,15 +78,19 @@
     // Opens (or switches to) the other page's own tab, keeping the two connected.
     function go(target, url) {
         if (connected(target) && bringForward(target)) return;
-        refs[target] = window.open(url, 'camden-' + target);
-        try { sessionStorage.setItem('camdenNavOpened-' + target, '1'); } catch (e) {}
+        refs[target] = window.open(url, PREFIX + '-' + target);
+        try { sessionStorage.setItem(PREFIX + 'NavOpened-' + target, '1'); } catch (e) {}
     }
 
     // The top nav's "Camden Log" (on the Pipeline) and "Camden Pipeline" (on the log)
     // open the other page in its own tab instead of replacing this one, so the two
     // tabs are always connected and can switch to each other.
-    var NAV_TARGETS = { '/camden-log.html': 'log', '/camden.html': 'pipeline' };
-    var PAGE_TARGET = { '/camden-log.html': 'log', '/camden.html': 'pipeline', '/camden-track': 'pipeline' };
+    var NAV_TARGETS = PREFIX === 'burlington'
+        ? { '/burlington-log': 'log', '/burlington.html': 'pipeline' }
+        : { '/camden-log.html': 'log', '/camden.html': 'pipeline' };
+    var PAGE_TARGET = PREFIX === 'burlington'
+        ? { '/burlington-log': 'log', '/burlington.html': 'pipeline', '/burlington-track': 'pipeline' }
+        : { '/camden-log.html': 'log', '/camden.html': 'pipeline', '/camden-track': 'pipeline' };
     document.addEventListener('click', function (e) {
         var a = e.target.closest && e.target.closest('.nav-links a[href]');
         if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
@@ -102,11 +109,11 @@
         register: function (target, fn) {
             myTarget = target;
             handler = fn;
-            try { window.name = 'camden-' + target; } catch (e) {}
+            try { window.name = PREFIX + '-' + target; } catch (e) {}
         },
         go: go,
         open: function (target, payload, url) {
-            var name = 'camden-' + target;
+            var name = PREFIX + '-' + target;
             if (!ch) { refs[target] = window.open(url, name); return; }
             var reqId = Math.random().toString(36).slice(2);
             var answered = false;
@@ -121,7 +128,7 @@
                     return;
                 }
                 refs[target] = window.open(url, name);
-                try { sessionStorage.setItem('camdenNavOpened-' + target, '1'); } catch (e) {}
+                try { sessionStorage.setItem(PREFIX + 'NavOpened-' + target, '1'); } catch (e) {}
             }, 250);
         }
     };

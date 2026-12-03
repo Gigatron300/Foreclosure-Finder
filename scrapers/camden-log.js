@@ -600,8 +600,9 @@ function cleanListingStreet(address) {
     .replace(/(\D)MAILING.*$/, '$1');
 }
 
-function buildSheriffMatcher(listings) {
-  const camden = (listings || []).filter(l => String(l.county || '').toLowerCase() === 'camden');
+// Listings of one county only (Camden unless another is named).
+function buildSheriffMatcher(listings, county = 'camden') {
+  const camden = (listings || []).filter(l => String(l.county || '').toLowerCase() === String(county).toLowerCase());
   const byDocket = new Map();
   const byStreet = new Map();
   for (const l of camden) {
