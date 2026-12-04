@@ -247,7 +247,8 @@
             margin-top: -13px;
             margin-bottom: 25px;
         }
-        .actions-bar > .btn {
+        .actions-bar > .btn,
+        .actions-bar > .export-group > .btn {
             width: 100%;
             justify-content: center;
             white-space: nowrap;
@@ -328,6 +329,12 @@
         }
         .filter-dropdown-panel.open {
             display: block;
+        }
+        /* Export buttons' "which county?" menu */
+        .export-menu { width: 180px; }
+        .export-choice {
+            width: 100%; border: none; background: transparent; text-align: left;
+            font-family: inherit;
         }
         .filter-dropdown-actions {
             display: flex;
@@ -410,7 +417,8 @@
         body.track-view .upload-section,
         body.track-view .stats-summary,
         body.track-view .actions-secondary,
-        body.track-view .actions-bar > .btn { display: none !important; }
+        body.track-view .actions-bar > .btn,
+        body.track-view .actions-bar > .export-group { display: none !important; }
         .property-card.map-pinned { outline: 3px solid var(--brand-gold); outline-offset: 2px; }
         .map-pin-bar { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: var(--brand-gold); color: var(--on-gold); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
         .map-pin-bar button { background: none; border: 0; color: inherit; font-size: 0.9rem; cursor: pointer; padding: 0 2px; }
@@ -1119,8 +1127,14 @@
 
             <!-- Actions -->
             <div class="actions-bar">
-                <button class="btn btn-outline" onclick="exportOpenAddresses()">Export Addresses</button>
-                <button class="btn btn-outline" onclick="exportCSV()">Export CSV</button>
+                <div class="filter-dropdown-group export-group">
+                    <button class="btn btn-outline" onclick="exportOpenAddresses(event)">Export Addresses</button>
+                    <div id="exportAddressesMenu" class="filter-dropdown-panel export-menu"></div>
+                </div>
+                <div class="filter-dropdown-group export-group">
+                    <button class="btn btn-outline" onclick="exportCSV(event)">Export CSV</button>
+                    <div id="exportCsvMenu" class="filter-dropdown-panel export-menu"></div>
+                </div>
 
                 <div class="filter-dropdown-group" id="countyFilterGroup">
                     <label class="filter-dropdown-label" for="countyFilterButton">County</label>
@@ -3884,8 +3898,7 @@ function copyCourtCmd() {
 }
         // Exports stay one file per county (each county's CSV has its own clerk columns).
         // On All Counties, each county's file downloads in turn.
-        function downloadEach(path) {
-            const counties = selectedCountyFilter() ? [selectedCountyFilter()] : activeCounties;
+        function downloadEach(path, counties) {
             counties.forEach((k, i) => setTimeout(() => {
                 const a = document.createElement('a');
                 a.href = '/api/' + k + path + '?token=' + encodeURIComponent(authToken);
@@ -3895,8 +3908,22 @@ function copyCourtCmd() {
                 a.remove();
             }, i * 600));
         }
-        function exportCSV() { downloadEach('/export/csv'); }
-        function exportOpenAddresses() { downloadEach('/export/open-addresses'); }
+        // The export buttons ask which county: Camden, Burlington, or Both (one file
+        // each). With only one county open to this password there is nothing to ask.
+        function chooseExportCounty(menuId, path, event) {
+            if (activeCounties.length < 2) { downloadEach(path, activeCounties); return; }
+            const choices = activeCounties.map(k => [k, COUNTY_INFO[k].label]).concat([['all', 'Both']]);
+            document.getElementById(menuId).innerHTML = '<div class="filter-dropdown-options">' +
+                choices.map(([k, label]) => `<button type="button" class="filter-dropdown-option export-choice" onclick="pickExportCounty('${path}', '${k}')">${label}</button>`).join('') +
+                '</div>';
+            toggleFilterDropdown(menuId, event);
+        }
+        function pickExportCounty(path, k) {
+            closeAllFilterDropdowns();
+            downloadEach(path, k === 'all' ? activeCounties : [k]);
+        }
+        function exportCSV(event) { chooseExportCounty('exportCsvMenu', '/export/csv', event); }
+        function exportOpenAddresses(event) { chooseExportCounty('exportAddressesMenu', '/export/open-addresses', event); }
 
         function truncate(str, len) {
             if (!str) return '';
