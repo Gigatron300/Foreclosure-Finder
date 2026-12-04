@@ -571,9 +571,19 @@ app.get('/camden-track', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'camden.html'));
 });
 
-// Burlington Pipeline / Track: the Camden page again; it reads the county from the URL.
-app.get(['/burlington.html', '/burlington-track'], (req, res) => {
+// NJ Pipeline: Camden and Burlington on one page (the Camden page, which loads every
+// county the password opens). Burlington Track is the same page reading its county
+// from the URL.
+app.get(['/nj-pipeline', '/burlington-track'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'camden.html'));
+});
+// The old per-county pipeline pages open the NJ Pipeline with that county picked,
+// keeping any ?case= from a Log link or a bookmark.
+app.get(['/camden.html', '/burlington.html'], (req, res) => {
+  const county = req.path.startsWith('/burlington') ? 'burlington' : 'camden';
+  const params = new URLSearchParams(req.query);
+  params.set('county', county);
+  res.redirect(302, '/nj-pipeline?' + params.toString());
 });
 // Burlington Log: the Camden Log page, reading the county from the URL.
 app.get('/burlington-log', (req, res) => {
@@ -1907,7 +1917,8 @@ app.post(COUNTY_API + '/upload-csv', checkAuth, async (req, res) => {
         'courtStatus', 'courtStatusRaw', 'courtStatusNote', 'courtDocketNumber',
         'courtDisposition', 'courtCaseType', 'courtCaseCaption', 'courtFiledDate',
         'courtDispositionDate', 'courtCaseActions', 'courtCaseActionsText',
-        'courtCaseActionCount', 'courtLatestActionText', 'courtLatestActionDate', 'courtActionChanged', 'courtMatchScore'
+        'courtCaseActionCount', 'courtLatestActionText', 'courtLatestActionDate', 'courtActionChanged', 'courtMatchScore',
+        'courtCheckedAt'
       ];
       const enrichmentFields = [
         'propertyAddress', 'assessedValue', 'landValue', 'improvementValue',
@@ -1951,6 +1962,9 @@ app.post(COUNTY_API + '/upload-csv', checkAuth, async (req, res) => {
       parsed.cases = parsed.cases.map(c => (c.propertyAddress ? scoreCamdenCase(c) : c));
     }
 
+    // A new CSV doesn't reset when the court statuses were last checked.
+    if (existingData && existingData.courtLastCheckedAt) parsed.courtLastCheckedAt = existingData.courtLastCheckedAt;
+
     // Save parsed JSON
     await fs.writeFile(county.dataFile, JSON.stringify(parsed, null, 2));
 
@@ -1980,6 +1994,9 @@ app.get(COUNTY_API + '/csv-status', checkAuth, async (req, res) => {
       exists: true,
       caseCount: data.totalCases,
       lastModified: stats.mtime,
+      // When the CSV was uploaded (lastModified also moves on every tag or note save).
+      uploadedAt: data.processedAt || null,
+      courtLastCheckedAt: data.courtLastCheckedAt || null,
       summary: data.summary,
       enrichmentSummary: data.enrichmentSummary || null
     });
@@ -2061,6 +2078,7 @@ app.get(COUNTY_API, checkAuth, async (req, res) => {
 
     res.json({
       lastUpdated: data.processedAt,
+      courtLastCheckedAt: data.courtLastCheckedAt || null,
       totalCases: cases.length,
       summary: data.summary,
       enrichmentSummary: data.enrichmentSummary || null,
@@ -3086,6 +3104,11 @@ app.post(COUNTY_API + '/court-status-update', cors({
     }
 
     Object.assign(data.cases[caseIdx], mergedCourtData);
+    // When the Tampermonkey last saved a result, for this case and for the county.
+    // The NJ Pipeline shows the county's, since each county is checked on its own schedule.
+    const checkedAt = new Date().toISOString();
+    data.cases[caseIdx].courtCheckedAt = checkedAt;
+    data.courtLastCheckedAt = checkedAt;
     const annForCourt = await readAnnotations(county);
     pushScoreHistory(data.cases[caseIdx], annForCourt);
     data.cases[caseIdx] = scoreCamdenCase(data.cases[caseIdx]);

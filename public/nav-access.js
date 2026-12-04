@@ -85,9 +85,13 @@
 
     function apply(tabs) {
         if (!Array.isArray(tabs)) return;
+        // data-tab may list several tabs ("camden burlington"): the link shows if the
+        // password opens any of them.
         var links = document.querySelectorAll('.nav-links a[data-tab]');
         for (var i = 0; i < links.length; i++) {
-            links[i].style.display = tabs.indexOf(links[i].getAttribute('data-tab')) === -1 ? 'none' : '';
+            var wanted = links[i].getAttribute('data-tab').split(/\s+/);
+            var open = wanted.some(function (t) { return tabs.indexOf(t) !== -1; });
+            links[i].style.display = open ? '' : 'none';
         }
     }
 

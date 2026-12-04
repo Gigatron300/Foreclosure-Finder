@@ -341,7 +341,7 @@
 // ==UserScript==
 // @name         NJ Courts Status Checker
 // @namespace    http://tampermonkey.net/
-// @version      3.3
+// @version      3.4
 // @description  Auto-checks court case statuses from the Camden / Burlington pipeline data with auto-login CAPTCHA recovery
 // @match        https://portal.njcourts.gov/*
 // @match        https://portal-cloud.njcourts.gov/*
@@ -448,10 +448,20 @@
   // so a reload or CAPTCHA recovery mid-run never switches county.
   // ============================================================
   const COUNTIES = { camden: 'Camden', burlington: 'Burlington' };
+  // "Both" runs Camden's queue, then Burlington's, with the same button's settings.
+  const PICKS = { camden: 'Camden', burlington: 'Burlington', both: 'Both (Camden, then Burlington)' };
   const GM_COUNTY_KEY = 'csc_county';
-  function pickedCounty() {
+  function pickedValue() {
     const k = GM_getValue(GM_COUNTY_KEY, 'camden');
-    return COUNTIES[k] ? k : 'camden';
+    return PICKS[k] ? k : 'camden';
+  }
+  // The counties the launcher's pick stands for, in run order.
+  function pickedCounties() {
+    const k = pickedValue();
+    return k === 'both' ? Object.keys(COUNTIES) : [k];
+  }
+  function pickedCounty() {
+    return pickedCounties()[0];
   }
   function runCounty() {
     const st = getState();
@@ -1356,14 +1366,17 @@
     if (page !== 'SEARCH' && page !== 'RESULTS') return;
     if (document.getElementById('csc-launcher')) return;
 
-    let batchText = 'No saved batch found';
-    try {
-      const resp = await fetch(countyApi(pickedCounty()) + '/court-status-refresh/state?token=' + encodeURIComponent(TOKEN));
-      const data = await resp.json();
-      if (data.batch && data.batch.status === 'running') {
-        batchText = `Saved batch: ${data.batch.remainingCount} remaining`;
-      }
-    } catch (e) {}
+    const batchLines = [];
+    for (const county of pickedCounties()) {
+      try {
+        const resp = await fetch(countyApi(county) + '/court-status-refresh/state?token=' + encodeURIComponent(TOKEN));
+        const data = await resp.json();
+        if (data.batch && data.batch.status === 'running') {
+          batchLines.push(`${pickedCounties().length > 1 ? COUNTIES[county] + ' saved' : 'Saved'} batch: ${data.batch.remainingCount} remaining`);
+        }
+      } catch (e) {}
+    }
+    const batchText = batchLines.length ? batchLines.join('<br>') : 'No saved batch found';
 
     const launcher = document.createElement('div');
     launcher.id = 'csc-launcher';
@@ -1372,7 +1385,7 @@
         <h3 style="margin:0 0 10px;color:#38bdf8;font-size:15px;">Court Status Checker</h3>
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:8px;">County
           <select id="csc-county" style="flex:1;padding:6px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;">
-            ${Object.entries(COUNTIES).map(([k, label]) => `<option value="${k}"${k === pickedCounty() ? ' selected' : ''}>${label}</option>`).join('')}
+            ${Object.entries(PICKS).map(([k, label]) => `<option value="${k}"${k === pickedValue() ? ' selected' : ''}>${label}</option>`).join('')}
           </select>
         </label>
         <div style="color:#94a3b8;font-size:12px;margin-bottom:10px;">${batchText}</div>
@@ -1401,11 +1414,17 @@
     document.getElementById('csc-btn-test').addEventListener('click', () => startRun({ testMode: true, mode: 'refresh', resume: false }));
   }
 
-  async function startRun({ testMode = false, mode = 'default', resume = false, blankOnly = false, tracked = false, errorsOnly = false }) {
+  // queue: the counties still to run, this one first (from the launcher's pick, or
+  // handed on by finishRun when "Both" moves to the next county). summary: one line
+  // per county already finished in this "Both" run.
+  async function startRun({ testMode = false, mode = 'default', resume = false, blankOnly = false, tracked = false, errorsOnly = false, queue = null, summary = [] }) {
     const launcher = document.getElementById('csc-launcher');
     if (launcher) launcher.remove();
 
-    const county = pickedCounty();
+    const runQueue = (queue && queue.length) ? queue : pickedCounties();
+    const county = runQueue[0];
+    const nextQueue = runQueue.slice(1);
+    const runOpts = { testMode, mode, resume, blankOnly, tracked, errorsOnly };
     const loadingState = { done: 0, total: 0, open: 0, closed: 0, stay: 0, notFound: 0, errors: 0, cases: [], currentIndex: 0, mode, batch: null, county };
     showPanel(loadingState);
     setStatus('Fetching cases from server...');
@@ -1427,6 +1446,10 @@
       if (!resp.ok) throw new Error('Server returned ' + resp.status);
       payload = await resp.json();
     } catch (e) {
+      if (nextQueue.length) {
+        startNextCounty(runOpts, nextQueue, summary.concat(`${COUNTIES[county]}: could not fetch cases (${e.message})`));
+        return;
+      }
       setStatusByType('error', 'Failed to fetch cases: ' + e.message);
       return;
     }
@@ -1435,12 +1458,20 @@
     const batch = Array.isArray(payload) ? null : (payload?.batch || null);
 
     if (!cases.length) {
-      setStatusByType('info', payload?.message || (tracked ? `No tracked cases. Mark cards TRACK on the ${COUNTIES[county]} tab first.` : errorsOnly ? 'No ERROR cases to retry.' : 'No cases available.'));
+      const why = payload?.message || (tracked ? `No tracked cases. Mark cards TRACK on the NJ Pipeline first.` : errorsOnly ? 'No ERROR cases to retry.' : 'No cases available.');
+      if (nextQueue.length) {
+        startNextCounty(runOpts, nextQueue, summary.concat(`${COUNTIES[county]}: ${why}`));
+        return;
+      }
+      setStatusByType('info', summary.concat(`${pickedCounties().length > 1 || summary.length ? COUNTIES[county] + ': ' : ''}${why}`).join(' · '));
       return;
     }
 
     const state = {
       county,
+      queue: nextQueue,
+      runOpts,
+      summary,
       cases,
       batch,
       mode,
@@ -1460,6 +1491,13 @@
     };
     setState(state);
     showPanel(state);
+    // A "Both" hand-off can start while a case page is open; the saved state picks
+    // up again once the search page loads.
+    const page = detectPage();
+    if (page !== 'SEARCH' && page !== 'RESULTS') {
+      window.location.href = SEARCH_URL;
+      return;
+    }
     await processState(state);
   }
 
@@ -2004,10 +2042,29 @@
     state.step = 'DONE';
     setState(state);
     showPanel(state);
-    setStatusByType('info', `Done. Open: ${state.open} | Closed: ${state.closed} | Stay: ${state.stay || 0} | Recheck: ${state.notFound} | Errors: ${state.errors}`);
+    const totals = `Open: ${state.open} | Closed: ${state.closed} | Stay: ${state.stay || 0} | Recheck: ${state.notFound} | Errors: ${state.errors}`;
+    const queue = Array.isArray(state.queue) ? state.queue : [];
+    const summary = (Array.isArray(state.summary) ? state.summary : []);
+    const multi = queue.length || summary.length;
     clearState();
     clearRecoveryFlag();
     clearBackupState();
+    if (queue.length) {
+      // "Both": this county is done; run the next one with the same settings.
+      startNextCounty(state.runOpts || {}, queue, summary.concat(`${COUNTIES[state.county] || ''}: ${totals}`));
+      return;
+    }
+    setStatusByType('info', multi
+      ? 'Done. ' + summary.concat(`${COUNTIES[state.county] || ''}: ${totals}`).join(' · ')
+      : `Done. ${totals}`);
+  }
+
+  // Hands a "Both" run on to the next county after a short pause on the result.
+  function startNextCounty(runOpts, queue, summary) {
+    setStatusByType('info', `${summary[summary.length - 1]} · Starting ${COUNTIES[queue[0]]} next...`);
+    setTimeout(() => {
+      startRun(Object.assign({}, runOpts, { queue, summary })).catch(e => console.error('CSC next county failed:', e));
+    }, 2500);
   }
 
   try {

@@ -10,7 +10,7 @@
 window.LOG_COUNTY = /^\/burlington/.test(location.pathname) ? "burlington" : "camden";
 window.COUNTY_LABEL = LOG_COUNTY === "burlington" ? "Burlington" : "Camden";
 window.LOG_API = "/api/" + LOG_COUNTY + "/log";
-window.PIPELINE_PATH = LOG_COUNTY === "burlington" ? "/burlington.html" : "/camden.html";
+window.PIPELINE_PATH = "/nj-pipeline";
 </script>
 <script src="/camden-nav.js"></script>
 <title>Camden County Log | Blake Management</title>
@@ -521,10 +521,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       <a href="/pipeline.html" data-tab="montco">MontCo Pipeline</a>
       <a href="/montco-track" data-tab="montco">MontCo Track</a>
       <a href="/montco-analyzer.html" data-tab="montco">MontCo Analyzer</a>
-      <a href="/camden.html" data-tab="camden">Camden Pipeline</a>
+      <a href="/nj-pipeline" data-tab="camden burlington">NJ Pipeline</a>
       <a href="/camden-track" data-tab="camden">Camden Track</a>
       <a href="/camden-log.html" data-tab="camden" class="active">Camden Log</a>
-      <a href="/burlington.html" data-tab="burlington">Burlington Pipeline</a>
       <a href="/burlington-track" data-tab="burlington">Burlington Track</a>
       <a href="/burlington-log" data-tab="burlington">Burlington Log</a>
     </nav>

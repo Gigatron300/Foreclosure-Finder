@@ -7,7 +7,7 @@
     <script src="/nav-access.js"></script>
     <script src="/camden-nav.js"></script>
     <script src="/case-map.js"></script>
-    <title>Camden County Pipeline | Blake Management</title>
+    <title>NJ Pipeline | Blake Management</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Montserrat:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -488,6 +488,12 @@
         .days-badge {
             position: absolute; top: 10px; right: 10px; background: rgba(35,35,35,0.78);
             color: #fff; padding: 4px 10px; border-radius: 4px; font-size: 0.75rem; font-weight: 600;
+        }
+        /* NJ Pipeline: which county the card belongs to (and whose Log it goes to). */
+        .county-badge {
+            position: absolute; bottom: 10px; left: 10px; background: rgba(35,35,35,0.78);
+            color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 0.7rem; font-weight: 600;
+            letter-spacing: 0.04em; text-transform: uppercase; z-index: 2; pointer-events: none;
         }
 
         .property-info { padding: 20px; }
@@ -1001,7 +1007,7 @@
     <div class="login-overlay" id="loginOverlay">
         <div class="login-box">
             <img src="/images/blake-logo-stacked.png" alt="Blake Management" class="login-logo">
-            <p class="login-subtitle">Camden County Pipeline</p>
+            <p class="login-subtitle">NJ Pipeline</p>
             <input type="password" id="passwordInput" placeholder="Enter password" onkeypress="if(event.key==='Enter')login()">
             <button onclick="login()">Continue</button>
             <div class="login-error" id="loginError">Invalid password</div>
@@ -1015,17 +1021,16 @@
                     <img src="/images/blake-logo-horizontal.png" alt="Blake Management" class="header-logo">
                 </div>
                 <div class="page-title-section">
-                    <div class="page-title">Camden County &mdash; Lis Pendens Pipeline</div>
+                    <div class="page-title">Camden + Burlington &mdash; Lis Pendens Pipeline</div>
                 </div>
                 <nav class="nav-links">
                     <a href="/" data-tab="sheriff">Sheriff Sales</a>
                     <a href="/pipeline.html" data-tab="montco">MontCo Pipeline</a>
                     <a href="/montco-track" data-tab="montco">MontCo Track</a>
                     <a href="/montco-analyzer.html" data-tab="montco">MontCo Analyzer</a>
-                    <a href="/camden.html" data-tab="camden" class="active">Camden Pipeline</a>
+                    <a href="/nj-pipeline" data-tab="camden burlington" class="active">NJ Pipeline</a>
                     <a href="/camden-track" data-tab="camden">Camden Track</a>
                     <a href="/camden-log.html" data-tab="camden">Camden Log</a>
-                    <a href="/burlington.html" data-tab="burlington">Burlington Pipeline</a>
                     <a href="/burlington-track" data-tab="burlington">Burlington Track</a>
                     <a href="/burlington-log" data-tab="burlington">Burlington Log</a>
                 </nav>
@@ -1069,8 +1074,8 @@
 
             <!-- CSV Upload -->
             <div class="upload-section" id="uploadSection">
-                <h3>Upload Camden County Lis Pendens CSV</h3>
-                <p>Export from the <a href="#" style="color: var(--brand-gold-dark);">Camden County Clerk's document search</a> - select Lis Pendens filings for your target month</p>
+                <h3>Upload a Camden or Burlington Lis Pendens CSV</h3>
+                <p>Export the Lis Pendens filings from the county clerk's records search. The county is read from the file's columns. Upload the whole file each time: court status, tags, notes and resolved addresses carry over.</p>
                 <input type="file" id="csvUpload" class="upload-input" accept=".csv" onchange="handleFileUpload(event)">
                 <label for="csvUpload" class="upload-label">Choose CSV File</label>
                 <div class="csv-status" id="csvStatus">Checking for existing data...</div>
@@ -1116,6 +1121,19 @@
             <div class="actions-bar">
                 <button class="btn btn-outline" onclick="exportOpenAddresses()">Export Addresses</button>
                 <button class="btn btn-outline" onclick="exportCSV()">Export CSV</button>
+
+                <div class="filter-dropdown-group" id="countyFilterGroup">
+                    <label class="filter-dropdown-label" for="countyFilterButton">County</label>
+                    <input type="hidden" id="countyFilter" value="">
+                    <button type="button" id="countyFilterButton" class="filter-dropdown-button" onclick="toggleFilterDropdown('countyFilterDropdown', event)">All Counties</button>
+                    <div id="countyFilterDropdown" class="filter-dropdown-panel">
+                        <div class="filter-dropdown-options">
+                            <label class="filter-dropdown-option"><input type="radio" name="countyFilterOption" value="" checked onchange="setSingleFilterValue('countyFilter', 'All Counties')"> <span>All Counties</span></label>
+                            <label class="filter-dropdown-option" data-county-option="camden"><input type="radio" name="countyFilterOption" value="camden" onchange="setSingleFilterValue('countyFilter', 'Camden')"> <span>Camden</span></label>
+                            <label class="filter-dropdown-option" data-county-option="burlington"><input type="radio" name="countyFilterOption" value="burlington" onchange="setSingleFilterValue('countyFilter', 'Burlington')"> <span>Burlington</span></label>
+                        </div>
+                    </div>
+                </div>
 
                 <div class="filter-dropdown-group">
                     <label class="filter-dropdown-label" for="sortByButton">Sort</label>
@@ -1346,40 +1364,79 @@
     <script>
         let authToken = siteAuth.get();
 
-        // One page, two counties: /camden.html + /camden-track and /burlington.html +
-        // /burlington-track. Data comes from /api/<county>; each county has its own Log.
-        const PIPELINE_COUNTY = /^\/burlington/.test(location.pathname) ? 'burlington' : 'camden';
-        const COUNTY = {
+        // One page, three views:
+        //   /nj-pipeline       Camden and Burlington together, with a County filter
+        //   /camden-track      Camden's tracked cards only
+        //   /burlington-track  Burlington's tracked cards only
+        // Each county keeps its own data (/api/<county>) and its own Log, so every
+        // action on a card (tag, note, + Log, Pass, address, docs) goes to that card's
+        // county: apiFor(inst) / countyInfoFor(inst).
+        const COUNTY_INFO = {
             camden: {
-                label: 'Camden', hasLog: true, sheriffCounty: 'Camden',
-                pipelinePath: '/camden.html', trackPath: '/camden-track', logPath: '/camden-log.html',
-                mapView: { center: [39.86, -75.0], zoom: 10 }, storagePrefix: 'camden'
+                key: 'camden', label: 'Camden', hasLog: true, sheriffCounty: 'Camden',
+                trackPath: '/camden-track', logPath: '/camden-log.html'
             },
             burlington: {
-                label: 'Burlington', hasLog: true, sheriffCounty: 'Burlington',
-                pipelinePath: '/burlington.html', trackPath: '/burlington-track', logPath: '/burlington-log',
-                mapView: { center: [39.93, -74.72], zoom: 10 }, storagePrefix: 'burlington'
+                key: 'burlington', label: 'Burlington', hasLog: true, sheriffCounty: 'Burlington',
+                trackPath: '/burlington-track', logPath: '/burlington-log'
             }
-        }[PIPELINE_COUNTY];
-        const API = '/api/' + PIPELINE_COUNTY;
-        const LOG_NAME = COUNTY.label + ' Log'; // "Camden Log" / "Burlington Log"
-        if (PIPELINE_COUNTY !== 'camden') {
-            document.title = COUNTY.label + ' County Pipeline | Blake Management';
-            const setText = (sel, html) => { const el = document.querySelector(sel); if (el) el.innerHTML = html; };
-            setText('.login-subtitle', COUNTY.label + ' County Pipeline');
-            setText('.page-title', COUNTY.label + ' County &mdash; Lis Pendens Pipeline');
-            setText('#uploadSection h3', 'Upload ' + COUNTY.label + ' County Lis Pendens CSV');
-            setText('.pass-modal-note', 'It goes into the ' + LOG_NAME + '&rsquo;s Pass table with this reason. Only GC or BC can pass.');
-            setText('#uploadSection p', 'Export the Lis Pendens filings from the ' + COUNTY.label + ' County Clerk&rsquo;s records search. Upload the whole file each time: court status, tags, notes and resolved addresses carry over.');
-            document.querySelectorAll('.nav-links a').forEach(a => {
-                a.classList.toggle('active', a.getAttribute('href') === COUNTY.pipelinePath);
-            });
-        }
-
-        // Camden Track (/camden-track): same page, only cards tagged TRACK, and just the
-        // cards and filters on screen. CSS under body.track-view hides the rest.
+        };
+        const PIPELINE_PATH = '/nj-pipeline';
         const TRACK_VIEW = /^\/(camden|burlington)-track\/?$/.test(location.pathname);
+        // Track views are one county; the merged pipeline is every county the password opens.
+        const TRACK_COUNTY = TRACK_VIEW ? (/^\/burlington/.test(location.pathname) ? 'burlington' : 'camden') : null;
+        let activeCounties = TRACK_VIEW ? [TRACK_COUNTY] : Object.keys(COUNTY_INFO);
+        const COUNTY = TRACK_VIEW
+            ? Object.assign({ storagePrefix: TRACK_COUNTY, mapView: TRACK_COUNTY === 'burlington' ? { center: [39.93, -74.72], zoom: 10 } : { center: [39.86, -75.0], zoom: 10 } }, COUNTY_INFO[TRACK_COUNTY])
+            : { key: '', label: 'Camden + Burlington', hasLog: true, storagePrefix: 'nj', mapView: { center: [39.88, -74.85], zoom: 9 } };
+        // Where a card's edits go. Instrument numbers can't collide across the two
+        // clerks (Camden: 10 digits, year first, e.g. 2023002772; Burlington: 7 digits),
+        // and caseCountyMap is filled from the loaded data; the digit count is only a
+        // fallback for a card not loaded yet.
+        const caseCountyMap = Object.create(null);
+        function countyOfCase(inst) {
+            const k = caseCountyMap[String(inst)];
+            if (k) return k;
+            if (TRACK_COUNTY) return TRACK_COUNTY;
+            return /^\d{10}$/.test(String(inst)) ? 'camden' : 'burlington';
+        }
+        const apiFor = inst => '/api/' + countyOfCase(inst);
+        const countyInfoFor = inst => COUNTY_INFO[countyOfCase(inst)];
+        const logNameFor = inst => countyInfoFor(inst).label + ' Log';
+        // Generic wording where no single card is meant (map legend, etc.).
+        const LOG_NAME = TRACK_VIEW ? COUNTY.label + ' Log' : 'Log';
+        // The county the County filter is set to, or '' for all of them.
+        function selectedCountyFilter() {
+            if (TRACK_VIEW) return TRACK_COUNTY;
+            const el = document.getElementById('countyFilter');
+            const v = el ? el.value : '';
+            return activeCounties.includes(v) ? v : '';
+        }
+        // /camden.html and /burlington.html now redirect here with ?county=, so old
+        // links and bookmarks open with the County filter already set.
+        (function () {
+            if (TRACK_VIEW) return;
+            const wanted = new URLSearchParams(location.search).get('county');
+            if (!COUNTY_INFO[wanted]) return;
+            const radio = document.querySelector(`input[name="countyFilterOption"][value="${wanted}"]`);
+            if (radio) radio.checked = true;
+            document.getElementById('countyFilter').value = wanted;
+            document.getElementById('countyFilterButton').textContent = COUNTY_INFO[wanted].label;
+        })();
+        document.title = TRACK_VIEW ? document.title : 'NJ Pipeline | Blake Management';
+        (function () {
+            const setText = (sel, html) => { const el = document.querySelector(sel); if (el) el.innerHTML = html; };
+            setText('.login-subtitle', TRACK_VIEW ? COUNTY.label + ' County Pipeline' : 'NJ Pipeline');
+            setText('.pass-modal-note', TRACK_VIEW
+                ? 'It goes into the ' + LOG_NAME + '&rsquo;s Pass table with this reason. Only GC or BC can pass.'
+                : 'It goes into the Pass table of that county&rsquo;s Log with this reason. Only GC or BC can pass.');
+        })();
+
+        // Camden / Burlington Track: same page, only cards tagged TRACK, and just the
+        // cards and filters on screen. CSS under body.track-view hides the rest.
         if (TRACK_VIEW) {
+            const countyGroup = document.getElementById('countyFilterGroup');
+            if (countyGroup) countyGroup.style.display = 'none';
             document.body.classList.add('track-view');
             document.title = COUNTY.label + ' Track | Blake Management';
             const title = document.querySelector('.page-title');
@@ -1548,24 +1605,41 @@
 
         function checkExistingAuth() {
             if (authToken) {
-                fetch(API, { headers: { 'X-Auth-Token': authToken } })
+                fetch('/api/auth', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: authToken }) })
                     .then(r => {
-                        if (r.status === 403) {
-                            showCamdenNoAccess();
-                        } else if (r.status === 401) {
+                        if (r.status === 401) {
                             siteAuth.clear();
                             document.getElementById('loginOverlay').style.display = 'flex';
-                        } else {
-                            document.getElementById('loginOverlay').style.display = 'none';
-                            document.getElementById('mainContent').style.display = 'block';
-                            syncNavTabs(authToken);
-                            initStreetViewModeControls().finally(() => loadData());
-                            checkCsvStatus();
+                            return;
                         }
-                    });
+                        return r.json().then(data => {
+                            syncNavTabs(authToken);
+                            startForTabs(data.tabs);
+                        });
+                    })
+                    .catch(() => { document.getElementById('loginOverlay').style.display = 'flex'; });
             } else {
                 document.getElementById('loginOverlay').style.display = 'flex';
             }
+        }
+
+        // Signed in: keep the counties this password opens, then show the page.
+        function startForTabs(tabs) {
+            const candidates = TRACK_VIEW ? [TRACK_COUNTY] : Object.keys(COUNTY_INFO);
+            const allowed = candidates.filter(k => (tabs || []).includes(k));
+            if (!allowed.length) { showCamdenNoAccess(); return; }
+            activeCounties = allowed;
+            if (!TRACK_VIEW) {
+                document.querySelectorAll('[data-county-option]').forEach(el => {
+                    el.style.display = allowed.includes(el.dataset.countyOption) ? '' : 'none';
+                });
+                // With one county there is nothing to pick.
+                document.getElementById('countyFilterGroup').style.display = allowed.length > 1 ? '' : 'none';
+            }
+            document.getElementById('loginOverlay').style.display = 'none';
+            document.getElementById('mainContent').style.display = 'block';
+            initStreetViewModeControls().finally(() => loadData());
+            checkCsvStatus();
         }
 
         function saveStreetViewMode() {
@@ -1909,14 +1983,7 @@
                     authToken = password;
                     siteAuth.set(authToken);
                     syncNavTabs(authToken);
-                    if (!(data.tabs || []).includes(PIPELINE_COUNTY)) {
-                        showCamdenNoAccess();
-                        return;
-                    }
-                    document.getElementById('loginOverlay').style.display = 'none';
-                    document.getElementById('mainContent').style.display = 'block';
-                    initStreetViewModeControls().finally(() => loadData());
-                    checkCsvStatus();
+                    startForTabs(data.tabs);
                 } else {
                     const err = document.getElementById('loginError');
                     err.textContent = 'Invalid password';
@@ -1929,44 +1996,99 @@
         function showCamdenNoAccess() {
             document.getElementById('loginOverlay').style.display = 'flex';
             const err = document.getElementById('loginError');
-            err.innerHTML = `This password doesn’t have access to the ${COUNTY.label} Pipeline. <a href="/pipeline.html">Go to the MontCo Pipeline</a>`;
+            err.innerHTML = `This password doesn’t have access to the ${TRACK_VIEW ? COUNTY.label : 'NJ'} Pipeline. <a href="/pipeline.html">Go to the MontCo Pipeline</a>`;
             err.style.display = 'block';
         }
 
+        // One line per county: "Camden: 70 cases (updated 2 days ago) · Burlington: ..."
         async function checkCsvStatus() {
             try {
-                const r = await fetch(API + '/csv-status', { headers: { 'X-Auth-Token': authToken } });
-                const data = await r.json();
+                const results = await Promise.all(activeCounties.map(k =>
+                    fetch('/api/' + k + '/csv-status', { headers: { 'X-Auth-Token': authToken } })
+                        .then(r => r.json()).then(data => ({ k, data })).catch(() => ({ k, data: null }))));
                 const el = document.getElementById('csvStatus');
-                if (data.exists) {
-                    el.textContent = `Data loaded: ${data.caseCount} cases (updated ${getTimeAgo(new Date(data.lastModified))})`;
-                    el.className = 'csv-status has-file';
-                    if (data.enrichmentSummary) {
-                        document.getElementById('enrichmentInfo').textContent =
-                            `Enrichment: ${data.enrichmentSummary.addressesFound} addresses found (${data.enrichmentSummary.hitRate} hit rate)`;
-                    }
-                } else {
-                    el.textContent = `No data uploaded - please upload a ${COUNTY.label} County Lis Pendens CSV`;
-                    el.className = 'csv-status no-file';
-                }
+                const many = activeCounties.length > 1;
+                const parts = results.map(({ k, data }) => {
+                    const name = COUNTY_INFO[k].label;
+                    if (!data) return `${name}: could not check`;
+                    if (!data.exists) return many ? `${name}: no data uploaded` : `No data uploaded - please upload a ${name} County Lis Pendens CSV`;
+                    const uploaded = data.uploadedAt || data.lastModified;
+                    return `${many ? name + ': ' : 'Data loaded: '}${data.caseCount} cases (CSV uploaded ${getTimeAgo(new Date(uploaded))})`;
+                });
+                el.textContent = parts.join(' · ');
+                renderCourtCheckedStatus(results);
+                el.className = results.some(r => r.data && r.data.exists) ? 'csv-status has-file' : 'csv-status no-file';
+                const enrich = results.filter(r => r.data && r.data.enrichmentSummary).map(({ k, data }) =>
+                    `${many ? COUNTY_INFO[k].label + ' ' : ''}${data.enrichmentSummary.addressesFound} addresses found (${data.enrichmentSummary.hitRate} hit rate)`);
+                const info = document.getElementById('enrichmentInfo');
+                if (info && enrich.length) info.textContent = 'Enrichment: ' + enrich.join(' · ');
             } catch (e) { console.error(e); }
+        }
+
+        // Status bar: when each county's court statuses were last checked (the server
+        // stamps courtLastCheckedAt each time the Tampermonkey saves a result). The two
+        // counties are checked on their own schedules, so each gets its own time.
+        function renderCourtCheckedStatus(results) {
+            const el = document.getElementById('statusText');
+            if (!el) return;
+            const many = activeCounties.length > 1;
+            const exact = [];
+            const parts = results.map(({ k, data }) => {
+                const name = COUNTY_INFO[k].label;
+                const at = data && data.courtLastCheckedAt;
+                if (at) exact.push(`${name}: ${new Date(at).toLocaleString()}`);
+                const when = at ? getTimeAgo(new Date(at)) : 'not recorded yet';
+                return many ? `${name} ${when}` : when;
+            });
+            el.textContent = 'Court status checked: ' + parts.join(' · ');
+            el.title = exact.length
+                ? 'Last result saved by the Tampermonkey\n' + exact.join('\n')
+                : 'Shows once the Tampermonkey saves a result';
+        }
+        // Coming back to this tab (say, from a Tampermonkey run): refresh the times.
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && authToken && document.getElementById('mainContent').style.display === 'block') checkCsvStatus();
+        });
+
+        // Which county a clerk export belongs to, from its header row:
+        //   Burlington: Type, Direct Party, Indirect Party, Instrument #, Recorded, Town Name, ...
+        //   Camden:     Party Code, Name, Cross Name, Date, Type, Book Type, ..., Instr#
+        function detectCsvCounty(csvText) {
+            const firstLine = String(csvText || '').replace(/^﻿/, '').split(/\r?\n/, 1)[0] || '';
+            const cols = firstLine.toLowerCase().split(',').map(h => h.replace(/[^a-z#]/g, ''));
+            if (cols.includes('directparty') && cols.some(h => h.startsWith('instrument'))) return 'burlington';
+            if (cols.includes('partycode') || cols.includes('instr#')) return 'camden';
+            return null;
         }
 
         async function handleFileUpload(event) {
             const file = event.target.files[0];
             if (!file) return;
+            event.target.value = '';   // so picking the same file again still uploads
             const el = document.getElementById('csvStatus');
             el.textContent = 'Uploading and parsing...';
             try {
                 const csvData = await file.text();
-                const r = await fetch(API + '/upload-csv', {
+                const county = TRACK_VIEW ? TRACK_COUNTY : detectCsvCounty(csvData);
+                if (!county) {
+                    el.textContent = 'Could not tell which county this file is for. A Camden export has "Party Code" and "Instr#" columns; a Burlington export has "Direct Party" and "Instrument #".';
+                    el.className = 'csv-status no-file';
+                    return;
+                }
+                if (!activeCounties.includes(county)) {
+                    el.textContent = `This looks like a ${COUNTY_INFO[county].label} file, and this password can't upload to ${COUNTY_INFO[county].label}.`;
+                    el.className = 'csv-status no-file';
+                    return;
+                }
+                el.textContent = `Uploading to ${COUNTY_INFO[county].label} and parsing...`;
+                const r = await fetch('/api/' + county + '/upload-csv', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ csvData, filename: file.name })
                 });
                 const result = await r.json();
                 if (result.success) {
-                    el.textContent = `Uploaded: ${result.uniqueCases} unique cases from ${result.totalRows} rows. Click "Resolve Addresses" to enrich.`;
+                    el.textContent = `Uploaded to ${COUNTY_INFO[county].label}: ${result.uniqueCases} unique cases from ${result.totalRows} rows. Click "Resolve Addresses" to enrich.`;
                     el.className = 'csv-status has-file';
                     loadData(true);
                 } else {
@@ -1992,16 +2114,24 @@
         // Notes and tags are saved on the server, so a tab that loads later sees them. This keeps
         // tabs that are already open in sync: Camden and Camden Track (or two of either) in this
         // browser tell each other about each saved edit and update the card in place.
-        const caseEditChannel = (typeof BroadcastChannel === 'function') ? new BroadcastChannel(COUNTY.storagePrefix + '-case-edits') : null;
-
-        function applySavedEdit(instrumentNumber, patch) {
-            patchCachedCase(instrumentNumber, patch);
-            if (caseEditChannel) {
-                try { caseEditChannel.postMessage({ instrumentNumber, patch }); } catch (e) { /* not fatal */ }
+        // One channel per county ("camden-case-edits", "burlington-case-edits"), so the
+        // NJ Pipeline hears both Track tabs and each Track tab hears only its county.
+        const caseEditChannels = {};
+        if (typeof BroadcastChannel === 'function') {
+            for (const k of (TRACK_VIEW ? [TRACK_COUNTY] : Object.keys(COUNTY_INFO))) {
+                caseEditChannels[k] = new BroadcastChannel(k + '-case-edits');
             }
         }
 
-        if (caseEditChannel) {
+        function applySavedEdit(instrumentNumber, patch) {
+            patchCachedCase(instrumentNumber, patch);
+            const channel = caseEditChannels[countyOfCase(instrumentNumber)];
+            if (channel) {
+                try { channel.postMessage({ instrumentNumber, patch }); } catch (e) { /* not fatal */ }
+            }
+        }
+
+        for (const caseEditChannel of Object.values(caseEditChannels)) {
             caseEditChannel.onmessage = (event) => {
                 const { instrumentNumber, patch } = event.data || {};
                 if (!instrumentNumber || !patch) return;
@@ -2375,10 +2505,21 @@
             camdenCoordsRequested = true;
             clearTimeout(camdenCoordsTimer);
             try {
-                const response = await fetch(API + '/coords', { headers: { 'X-Auth-Token': authToken } });
-                if (!response.ok) throw new Error(`Coordinates request failed (${response.status})`);
-                const data = await response.json();
-                camdenCoords = data.coords || {};
+                // Each county looks up its own properties; the map gets them all.
+                const all = await Promise.all(activeCounties.map(async k => {
+                    const response = await fetch('/api/' + k + '/coords', { headers: { 'X-Auth-Token': authToken } });
+                    if (!response.ok) throw new Error(`Coordinates request failed (${response.status})`);
+                    return response.json();
+                }));
+                const data = {
+                    coords: Object.assign({}, ...all.map(d => d.coords || {})),
+                    running: all.some(d => d.running),
+                    total: all.reduce((n, d) => n + (d.running ? (d.total || 0) : 0), 0),
+                    done: all.reduce((n, d) => n + (d.running ? (d.done || 0) : 0), 0),
+                    error: (all.find(d => d.error) || {}).error || null,
+                    pending: all.reduce((n, d) => n + (d.error ? (d.pending || 0) : 0), 0)
+                };
+                camdenCoords = data.coords;
                 camdenCoordsStatus = data;
                 // Poll while the server is still looking properties up; after a failed
                 // lookup it waits a minute before it will try again.
@@ -2395,16 +2536,17 @@
         // be read next to the map. It stays there until another dot is clicked or it
         // is dismissed; the rest of the cards keep their order.
         let camdenPinnedCase = null;
-        // /camden.html?case=<instrument #> (the Camden Log's "Open card" link) pins that
+        // /nj-pipeline?case=<instrument #> (a Log's "Open card" link) pins that
         // card to the top, even when the current filters would hide it.
         let camdenPinFromLog = false;
-        if (!TRACK_VIEW && COUNTY.hasLog) {
-            CamdenNav.register('pipeline', payload => {
+        if (!TRACK_VIEW) {
+            // Answers "Open card" from the Camden Log and from the Burlington Log.
+            CamdenNav.registerAll('pipeline', payload => {
                 if (!payload.inst || !authToken) return false;
                 camdenPinnedCase = String(payload.inst).replace(/[^\w.\-]/g, '');
                 camdenPinFromLog = true;
                 camdenLogCardScrolled = false;
-                history.replaceState(null, '', COUNTY.pipelinePath + '?case=' + encodeURIComponent(camdenPinnedCase));
+                history.replaceState(null, '', PIPELINE_PATH + '?case=' + encodeURIComponent(camdenPinnedCase));
                 loadData(false);
                 return true;
             });
@@ -2413,7 +2555,7 @@
             const a = e.target.closest('[data-lognav]');
             if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
             e.preventDefault();
-            CamdenNav.open('log', { open: a.dataset.lognav }, a.href);
+            CamdenNav.forCounty(a.dataset.lognavCounty || TRACK_COUNTY || 'camden').open('log', { open: a.dataset.lognav }, a.href);
         }, true);
         let camdenLogCardScrolled = false;
         (function () {
@@ -2462,7 +2604,7 @@
                 setTimeout(() => first.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
             }
             first.insertAdjacentHTML('afterbegin',
-                '<div class="map-pin-bar"><span>' + (camdenPinFromLog ? 'Opened from the ' + LOG_NAME : 'Selected on the map') + '</span>' +
+                '<div class="map-pin-bar"><span>' + (camdenPinFromLog ? 'Opened from the ' + logNameFor(camdenRenderState.cases[0].instrumentNumber) : 'Selected on the map') + '</span>' +
                 '<button type="button" onclick="unpinMapCard()" title="Put this card back in its place">&#10005;</button></div>');
         }
 
@@ -2482,10 +2624,25 @@
             if (!forceRefresh && camdenDataCachePromise) return camdenDataCachePromise;
 
             camdenDataCachePromise = (async () => {
-                const r = await fetch(API + '?sortBy=daysSinceFiling&sortOrder=desc', {
-                    headers: { 'X-Auth-Token': authToken }
-                });
-                const data = await r.json();
+                // Every county this page shows, as one list. Each card carries _county,
+                // which is where its tags, notes and log entries are saved.
+                const parts = await Promise.all(activeCounties.map(async k => {
+                    const r = await fetch('/api/' + k + '?sortBy=daysSinceFiling&sortOrder=desc', {
+                        headers: { 'X-Auth-Token': authToken }
+                    });
+                    if (!r.ok) throw new Error(`${COUNTY_INFO[k].label} data could not be loaded (${r.status})`);
+                    const d = await r.json();
+                    for (const c of d.cases || []) {
+                        c._county = k;
+                        caseCountyMap[String(c.instrumentNumber)] = k;
+                    }
+                    return d;
+                }));
+                const updated = parts.map(d => d.lastUpdated).filter(Boolean).sort();
+                const data = {
+                    cases: [].concat(...parts.map(d => d.cases || [])),
+                    lastUpdated: updated.length ? updated[updated.length - 1] : null
+                };
                 camdenDataCache = data;
                 if (Array.isArray(data.cases)) {
                     const seeded = {};
@@ -2674,15 +2831,16 @@
                 buildDefendantGroups(data);
                 if (defendantFocus && !camdenDefendantGroups.has(defendantFocus)) defendantFocus = null;
                 updateRepeatPanel();
-
-                if (data.lastUpdated) {
-                    document.getElementById('statusText').textContent = `Last updated: ${getTimeAgo(new Date(data.lastUpdated))}`;
-                }
+                // (The status bar's "Court status checked" line comes from checkCsvStatus.)
 
                 // Camden Track works from the tracked cards only, so filter options and counts describe them.
+                // The County filter applies first, so the other filters' options and
+                // counts (towns, tags, sheriff) describe only the picked county.
+                const countyPick = selectedCountyFilter();
+                const countyCases = (data.cases || []).filter(c => !countyPick || c._county === countyPick);
                 const allCases = TRACK_VIEW
-                    ? (data.cases || []).filter(c => (c.userTags || []).includes('TRACK') || (c.log && c.log.stage === 'track'))
-                    : (data.cases || []);
+                    ? countyCases.filter(c => (c.userTags || []).includes('TRACK') || (c.log && c.log.stage === 'track'))
+                    : countyCases;
                 let cases = allCases;
                 populateTagFilter(allCases);
                 populateTownFilter(allCases, selectedTowns);
@@ -2776,8 +2934,10 @@
                     sheriffKeys,
                     sheriffOutcomes,
                     emptyMessage: TRACK_VIEW
-                        ? (allCases.length ? 'No tracked cards match these filters.' : `No tracked cards yet. Mark a card TRACK on the ${COUNTY.label} Pipeline tab and it shows up here.`)
-                        : 'No cases found. Upload a CSV to get started.'
+                        ? (allCases.length ? 'No tracked cards match these filters.' : `No tracked cards yet. Mark a ${COUNTY.label} card TRACK on the NJ Pipeline and it shows up here.`)
+                        : (countyPick && !allCases.length
+                            ? `No ${COUNTY_INFO[countyPick].label} cases yet. Upload a ${COUNTY_INFO[countyPick].label} CSV to get started.`
+                            : 'No cases found. Upload a CSV to get started.')
                 };
                 renderCamdenCards(cases);
             } catch (e) {
@@ -2907,9 +3067,12 @@
             return [...new Set(keys.filter(Boolean))];
         }
 
+        // Keys carry the county ("camden|...") so a sale is only matched to a case in the
+        // same county (see getCamdenSheriffAddressKeys).
         function getCaseSheriffKeys(c) {
             if (!c || !c.propertyAddress) return [];
-            return getStreetTownMatchKeys(c.propertyAddress, c.town);
+            const county = c._county || countyOfCase(c.instrumentNumber);
+            return getStreetTownMatchKeys(c.propertyAddress, c.town).map(k => county + '|' + k);
         }
 
         // Sales that left the open list, keyed by case instrument number:
@@ -2919,10 +3082,13 @@
             // Re-read every 5 minutes: outcome batches land through the day after a deploy.
             if (camdenSheriffOutcomesPromise && Date.now() - camdenSheriffOutcomesAt < 5 * 60 * 1000) return camdenSheriffOutcomesPromise;
             camdenSheriffOutcomesAt = Date.now();
-            camdenSheriffOutcomesPromise = fetch(API + '/sheriff-outcomes', { headers: { 'X-Auth-Token': authToken } })
-                .then(r => r.ok ? r.json() : {})
-                .then(d => d.byInstrument || {})
-                .catch(e => { console.warn('Unable to load sheriff outcomes:', e.message); return {}; });
+            // Each county's outcomes, as one map (instrument numbers don't collide).
+            camdenSheriffOutcomesPromise = Promise.all(activeCounties.map(k =>
+                fetch('/api/' + k + '/sheriff-outcomes', { headers: { 'X-Auth-Token': authToken } })
+                    .then(r => r.ok ? r.json() : {})
+                    .then(d => d.byInstrument || {})
+                    .catch(e => { console.warn('Unable to load ' + k + ' sheriff outcomes:', e.message); return {}; })))
+                .then(maps => Object.assign({}, ...maps));
             return camdenSheriffOutcomesPromise;
         }
 
@@ -3020,16 +3186,16 @@
 
             camdenSheriffAddressKeysPromise = (async () => {
                 try {
-                    const r = await fetch('/api/properties?county=' + encodeURIComponent(COUNTY.sheriffCounty), {
-                        headers: { 'X-Auth-Token': authToken }
-                    });
-                    const data = await r.json();
-                    const properties = data.properties || [];
                     const set = new Set();
-                    for (const p of properties) {
-                        const keys = getStreetTownMatchKeys(p.address, p.city || p.township);
-                        for (const key of keys) set.add(key);
-                    }
+                    await Promise.all(activeCounties.map(async k => {
+                        const r = await fetch('/api/properties?county=' + encodeURIComponent(COUNTY_INFO[k].sheriffCounty), {
+                            headers: { 'X-Auth-Token': authToken }
+                        });
+                        const data = await r.json();
+                        for (const p of data.properties || []) {
+                            for (const key of getStreetTownMatchKeys(p.address, p.city || p.township)) set.add(k + '|' + key);
+                        }
+                    }));
                     camdenSheriffAddressKeys = set;
                     return set;
                 } catch (e) {
@@ -3485,11 +3651,12 @@
             }
 
             return `
-                <div class="property-card ${typeClass}${isRepeatAddress ? ' duplicate-address' : ''}" data-case="${String(c.instrumentNumber || '').replace(/[^\w.\-]/g, '')}">
+                <div class="property-card ${typeClass}${isRepeatAddress ? ' duplicate-address' : ''}" data-case="${String(c.instrumentNumber || '').replace(/[^\w.\-]/g, '')}" data-county="${countyOfCase(c.instrumentNumber)}">
                     <div class="street-view-container">
                         ${streetViewHtml}
                         ${retryButtonHtml}
                         <span class="type-badge ${typeClass}">${typeLabel}</span>
+                        ${TRACK_VIEW ? '' : `<span class="county-badge">${countyInfoFor(c.instrumentNumber).label}</span>`}
                         <span class="days-badge">${months} mo</span>
                     </div>
                     <div class="property-info">
@@ -3564,44 +3731,49 @@
             `;
         }
 
+        // Resolves addresses for the county picked in the County filter, or for each
+        // county in turn when it is on All Counties.
         async function enrichData(testMode = false) {
             const enrichBtn = document.getElementById('enrichBtn');
             enrichBtn.disabled = true;
-            enrichBtn.innerHTML = testMode ? 'Testing...' : 'Resolving addresses... (~45 sec)';
-
+            const counties = selectedCountyFilter() ? [selectedCountyFilter()] : activeCounties.slice();
+            const lines = [];
             try {
-                const r = await fetch(API + '/enrich', {
-                    method: 'POST',
-                    headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ testMode })
-                });
-                const result = await r.json();
-
-                if (result.needsCsv) { alert('Upload a CSV first!'); resetButtons(); return; }
-                if (r.status === 429) { alert('Enrichment already in progress.'); resetButtons(); return; }
-
-                // Poll for completion
-                const check = async () => {
-                    const sr = await fetch(API + '/enrich/status', { headers: { 'X-Auth-Token': authToken } });
-                    const status = await sr.json();
-                    if (status.inProgress) {
-                        setTimeout(check, 3000);
-                    } else {
-                        resetButtons();
-                        loadData(true);
-                        checkCsvStatus();
-                        if (status.lastStatus?.status === 'completed') {
-                            const s = status.lastStatus.enrichmentSummary || {};
-                            alert(`Done! ${s.addressesFound || 0} addresses resolved (${s.hitRate || 'N/A'} hit rate)`);
-                        } else if (status.lastStatus?.error) {
-                            alert('Error: ' + status.lastStatus.error);
-                        }
-                    }
-                };
-                setTimeout(check, 3000);
+                for (const k of counties) {
+                    const name = COUNTY_INFO[k].label;
+                    enrichBtn.innerHTML = testMode ? 'Testing...' : `Resolving ${counties.length > 1 ? name + ' ' : ''}addresses... (~45 sec)`;
+                    lines.push(await enrichOneCounty(k, testMode).then(msg => (counties.length > 1 ? name + ': ' : '') + msg));
+                }
             } catch (e) {
-                resetButtons();
-                alert('Error: ' + e.message);
+                lines.push('Error: ' + e.message);
+            }
+            resetButtons();
+            loadData(true);
+            checkCsvStatus();
+            if (lines.length) alert(lines.join('\n'));
+        }
+
+        // Starts one county's run and waits for it; resolves to a one-line result.
+        async function enrichOneCounty(county, testMode) {
+            const api = '/api/' + county;
+            const r = await fetch(api + '/enrich', {
+                method: 'POST',
+                headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ testMode })
+            });
+            const result = await r.json().catch(() => ({}));
+            if (result.needsCsv) return 'Upload a CSV first.';
+            if (r.status === 429) return 'Already in progress.';
+            if (!r.ok) return 'Error: ' + (result.error || r.status);
+            for (;;) {
+                await new Promise(res => setTimeout(res, 3000));
+                const status = await fetch(api + '/enrich/status', { headers: { 'X-Auth-Token': authToken } }).then(sr => sr.json());
+                if (status.inProgress) continue;
+                if (status.lastStatus?.status === 'completed') {
+                    const s = status.lastStatus.enrichmentSummary || {};
+                    return `Done! ${s.addressesFound || 0} addresses resolved (${s.hitRate || 'N/A'} hit rate)`;
+                }
+                return status.lastStatus?.error ? 'Error: ' + status.lastStatus.error : 'Finished.';
             }
         }
 
@@ -3612,7 +3784,9 @@ function resetButtons() {
 
 function buildCourtStatusCommand(testMode = false, mode = 'default', resume = false) {
     const serverUrl = window.location.origin;
-    let scriptUrl = `${serverUrl}${API}/court-status-script?token=${encodeURIComponent(authToken)}${testMode ? '&test=true' : ''}`;
+    // The console version checks one county: the County filter's, else the first one.
+    const county = selectedCountyFilter() || activeCounties[0];
+    let scriptUrl = `${serverUrl}/api/${county}/court-status-script?token=${encodeURIComponent(authToken)}${testMode ? '&test=true' : ''}`;
     if (mode !== 'default') {
         scriptUrl += `&mode=${encodeURIComponent(mode)}&resume=${resume ? 'true' : 'false'}`;
     }
@@ -3628,12 +3802,13 @@ function setCourtCmdMode(mode = 'default', resume = false, testMode = false) {
     cmdEl.dataset.resume = resume ? 'true' : 'false';
 
         if (modeEl) {
+            const countyNote = activeCounties.length > 1 ? ' · ' + COUNTY_INFO[selectedCountyFilter() || activeCounties[0]].label + ' (set by the County filter)' : '';
             if (mode === 'refresh' && resume) {
-                modeEl.textContent = 'Mode: Continue saved OPEN refresh batch';
+                modeEl.textContent = 'Mode: Continue saved OPEN refresh batch' + countyNote;
             } else if (mode === 'refresh') {
-                modeEl.textContent = 'Mode: Start new OPEN refresh batch';
+                modeEl.textContent = 'Mode: Start new OPEN refresh batch' + countyNote;
             } else {
-                modeEl.textContent = 'Mode: New cases with no saved status';
+                modeEl.textContent = 'Mode: New cases with no saved status' + countyNote;
             }
         }
 }
@@ -3707,8 +3882,21 @@ function copyCourtCmd() {
         if (btn) { btn.textContent = 'Copied!'; setTimeout(() => btn.textContent = 'Copy', 2000); }
     });
 }
-        function exportCSV() { window.open(API + '/export/csv?token=' + encodeURIComponent(authToken), '_blank'); }
-        function exportOpenAddresses() { window.open(API + '/export/open-addresses?token=' + encodeURIComponent(authToken), '_blank'); }
+        // Exports stay one file per county (each county's CSV has its own clerk columns).
+        // On All Counties, each county's file downloads in turn.
+        function downloadEach(path) {
+            const counties = selectedCountyFilter() ? [selectedCountyFilter()] : activeCounties;
+            counties.forEach((k, i) => setTimeout(() => {
+                const a = document.createElement('a');
+                a.href = '/api/' + k + path + '?token=' + encodeURIComponent(authToken);
+                a.download = '';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+            }, i * 600));
+        }
+        function exportCSV() { downloadEach('/export/csv'); }
+        function exportOpenAddresses() { downloadEach('/export/open-addresses'); }
 
         function truncate(str, len) {
             if (!str) return '';
@@ -3732,7 +3920,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             if (!address || !address.trim()) return;
 
             try {
-                const r = await fetch(API + '/manual-address', {
+                const r = await fetch(apiFor(instrumentNumber) + '/manual-address', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber, address: address.trim().toUpperCase() })
@@ -3833,7 +4021,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         function logButtonHtml(inst, address) {
             if (!COUNTY.hasLog) return '';
             const hit = logIndex && logIndex[inst];
-            return `<button type="button" class="log-btn${hit ? ' in-log' : ''}" data-log-for="${inst}" data-addr="${escHtml(address || '')}" onclick="logCase(this)" title="${hit ? 'Open this property in the ' + LOG_NAME : 'Add this property to the ' + LOG_NAME}">${hit ? 'In Log ↗' : '+ Log'}</button>`;
+            return `<button type="button" class="log-btn${hit ? ' in-log' : ''}" data-log-for="${inst}" data-addr="${escHtml(address || '')}" onclick="logCase(this)" title="${hit ? 'Open this property in the ' + logNameFor(inst) : 'Add this property to the ' + logNameFor(inst)}">${hit ? 'In Log ↗' : '+ Log'}</button>`;
         }
         function refreshLogStatus() {
             document.querySelectorAll('[data-tags-for]').forEach(el => {
@@ -3848,15 +4036,30 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
                 const hit = logIndex && logIndex[b.dataset.logFor];
                 b.classList.toggle('in-log', !!hit);
                 b.textContent = hit ? 'In Log ↗' : '+ Log';
-                b.title = hit ? 'Open this property in the ' + LOG_NAME : 'Add this property to the ' + LOG_NAME;
+                b.title = hit ? 'Open this property in the ' + logNameFor(b.dataset.logFor) : 'Add this property to the ' + logNameFor(b.dataset.logFor);
             });
         }
         function loadLogIndex() {
             if (!COUNTY.hasLog) return Promise.resolve();
             if (logIndexLoading) return logIndexLoading;
-            logIndexLoading = fetch(API + '/log/case-index', { headers: { 'X-Auth-Token': authToken } })
-                .then(r => r.ok ? r.json() : null)
-                .then(d => { if (d && d.index) { logIndex = d.index; refreshLogButtons(); refreshLogStatus(); } })
+            // Each county's log, as one index (instrument numbers don't collide). A county
+            // whose index can't be read keeps the entries it had.
+            logIndexLoading = Promise.all(activeCounties.map(k =>
+                fetch('/api/' + k + '/log/case-index', { headers: { 'X-Auth-Token': authToken } })
+                    .then(r => r.ok ? r.json() : null)
+                    .then(d => ({ k, index: d && d.index ? d.index : null }))
+                    .catch(() => ({ k, index: null }))))
+                .then(results => {
+                    if (!results.some(r => r.index)) return;
+                    const merged = {};
+                    for (const { k, index } of results) {
+                        if (index) Object.assign(merged, index);
+                        else for (const [inst, hit] of Object.entries(logIndex || {})) if (countyOfCase(inst) === k) merged[inst] = hit;
+                    }
+                    logIndex = merged;
+                    refreshLogButtons();
+                    refreshLogStatus();
+                })
                 .catch(() => {})
                 .finally(() => { logIndexLoading = null; });
             return logIndexLoading;
@@ -3864,17 +4067,19 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         async function logCase(btn) {
             const inst = btn.dataset.logFor;
             const hit = logIndex && logIndex[inst];
-            if (hit) { CamdenNav.open('log', { open: hit.id }, COUNTY.logPath + '?open=' + encodeURIComponent(hit.id)); return; }
+            const county = countyOfCase(inst);
+            const nav = CamdenNav.forCounty(county);
+            if (hit) { nav.open('log', { open: hit.id }, COUNTY_INFO[county].logPath + '?open=' + encodeURIComponent(hit.id)); return; }
             let who = null;
             try { who = JSON.parse(localStorage.getItem('camdenLogIdentity') || 'null'); } catch (e) {}
-            const viaLogPage = () => CamdenNav.open('log', { case: inst, address: btn.dataset.addr || '' }, COUNTY.logPath + '?case=' + encodeURIComponent(inst) + '&address=' + encodeURIComponent(btn.dataset.addr || ''));
+            const viaLogPage = () => nav.open('log', { case: inst, address: btn.dataset.addr || '' }, COUNTY_INFO[county].logPath + '?case=' + encodeURIComponent(inst) + '&address=' + encodeURIComponent(btn.dataset.addr || ''));
             // Not picked a name on the log page yet: let the log page ask, then add it.
             if (!who || !who.user) { viaLogPage(); return; }
             btn.disabled = true;
             try {
                 const headers = { 'Content-Type': 'application/json', 'X-Auth-Token': authToken, 'X-Tracker-User': who.user };
                 if (who.pin) headers['X-Tracker-Pin'] = who.pin;
-                const r = await fetch(API + '/log/from-case', { method: 'POST', headers, body: JSON.stringify({ instrumentNumber: inst, address: btn.dataset.addr || '' }) });
+                const r = await fetch(apiFor(inst) + '/log/from-case', { method: 'POST', headers, body: JSON.stringify({ instrumentNumber: inst, address: btn.dataset.addr || '' }) });
                 const out = await r.json().catch(() => ({}));
                 if (r.status === 401 || r.status === 403) { viaLogPage(); return; }
                 if (!r.ok) { alert(out.error || 'Could not add it to the log'); return; }
@@ -4008,7 +4213,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         // Save the "Docs pulled" marker on the site and show it on the card.
         async function recordCourtDocs(item) {
             try {
-                const r = await fetch(API + '/court-docs', {
+                const r = await fetch(apiFor(item.id) + '/court-docs', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber: item.id, fileCount: item.fileCount, property: item.property })
@@ -4044,8 +4249,9 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             const labels = [];
             if (LOG_STATUS_PILL[hit.stage]) labels.push(LOG_STATUS_PILL[hit.stage]);
             if (hit.visited) labels.push('VISITED');
-            const href = COUNTY.logPath + '?open=' + encodeURIComponent(hit.id);
-            return labels.map(l => `<a class="tag-pill log-status" href="${href}" target="${PIPELINE_COUNTY}-log" data-lognav="${hit.id}" title="Set in the ${LOG_NAME}. Open it there to change">${l}</a>`).join('');
+            const county = countyOfCase(instrumentNumber);
+            const href = COUNTY_INFO[county].logPath + '?open=' + encodeURIComponent(hit.id);
+            return labels.map(l => `<a class="tag-pill log-status" href="${href}" target="${county}-log" data-lognav="${hit.id}" data-lognav-county="${county}" title="Set in the ${logNameFor(instrumentNumber)}. Open it there to change">${l}</a>`).join('');
         }
         function buildTagAreaHtml(instrumentNumber, tags) {
             // A VISITED from the log replaces a hand-typed one, so it shows once.
@@ -4069,7 +4275,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             const newTags = [...currentTags, cleanTag];
             renderTagPills(instrumentNumber, newTags);
             try {
-                const r = await fetch(API + '/tag', {
+                const r = await fetch(apiFor(instrumentNumber) + '/tag', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber, tag: cleanTag, action: 'add' })
@@ -4093,12 +4299,12 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         function openPassModal(instrumentNumber) {
             const c = findCachedCase(instrumentNumber);
             const hit = logIndex && logIndex[instrumentNumber];
-            if (hit && hit.stage === 'pass') { alert('Already in Pass in the ' + LOG_NAME + '.'); return; }
-            if (!c || !c.propertyAddress) { alert('This case has no property address yet, so it can’t go in the ' + LOG_NAME + '. Resolve the address first.'); return; }
+            if (hit && hit.stage === 'pass') { alert('Already in Pass in the ' + logNameFor(instrumentNumber) + '.'); return; }
+            if (!c || !c.propertyAddress) { alert('This case has no property address yet, so it can’t go in the ' + logNameFor(instrumentNumber) + '. Resolve the address first.'); return; }
             passModalCase = instrumentNumber;
             const btn = document.querySelector(`.log-btn[data-log-for="${instrumentNumber}"]`);
             const address = (btn && btn.dataset.addr) || `${c.propertyAddress}, ${c.town || ''}, NJ`;
-            document.getElementById('passModalAddr').textContent = address + (hit ? ' (already in the ' + LOG_NAME + ')' : '');
+            document.getElementById('passModalAddr').textContent = address + (hit ? ' (already in the ' + logNameFor(instrumentNumber) + ')' : '');
             document.getElementById('passModalAddr').dataset.addr = address;
             document.getElementById('passModalReason').value = '';
             document.getElementById('passModalErr').textContent = '';
@@ -4120,7 +4326,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             try { localStorage.setItem('camdenLogIdentity', JSON.stringify({ user: who })); } catch (e) {}
             go.disabled = true;
             try {
-                const r = await fetch(API + '/log/from-case', {
+                const r = await fetch(apiFor(inst) + '/log/from-case', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-Auth-Token': authToken, 'X-Tracker-User': who },
                     body: JSON.stringify({ instrumentNumber: inst, address: document.getElementById('passModalAddr').dataset.addr, stage: 'pass', passReason: document.getElementById('passModalReason').value })
@@ -4158,7 +4364,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             const newTags = currentTags.filter(t => t !== tag);
             renderTagPills(instrumentNumber, newTags);
             try {
-                const r = await fetch(API + '/tag', {
+                const r = await fetch(apiFor(instrumentNumber) + '/tag', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber, tag, action: 'remove' })
@@ -4177,7 +4383,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
 
         async function saveNotes(instrumentNumber, notes) {
             try {
-                const r = await fetch(API + '/notes', {
+                const r = await fetch(apiFor(instrumentNumber) + '/notes', {
                     method: 'POST',
                     headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' },
                     body: JSON.stringify({ instrumentNumber, notes })
