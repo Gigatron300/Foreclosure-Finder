@@ -743,8 +743,24 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       if (r.status === 401 && /pick who|wrong pin/i.test(err.message)) { me = null; saveMe(); renderWho(); openWho(); }
       throw err;
     }
+    if (method !== "GET") announceLogEdit();
     return out;
   }
+  // Open NJ Pipeline tabs in this browser listen here and re-read the log index, so a
+  // pass / stage move / add / delete shows on their cards right away (no refresh).
+  // The pipeline posts here too when its "+ Log" or Pass adds an entry.
+  const logEditChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel(LOG_COUNTY + "-log-edits") : null;
+  function announceLogEdit() {
+    if (logEditChannel) { try { logEditChannel.postMessage({ from: "log", at: Date.now() }); } catch (e) {} }
+  }
+  if (logEditChannel) logEditChannel.onmessage = ev => {
+    if (!ev.data || ev.data.from !== "pipeline" || !data) return;
+    // Same guard as the 30s refresh: don't redraw under someone mid-edit.
+    if (document.querySelector(".modal-bg.show") || pop) return;
+    const a = document.activeElement;
+    if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA") && a.id !== "search") return;
+    load().catch(() => {});
+  };
   async function load() {
     data = await api("GET", LOG_API);
     if (!data.stages.some(s => s.id === stage) && !(stage.startsWith("visit:") && data.users.includes(stage.slice(6)))) stage = "log";

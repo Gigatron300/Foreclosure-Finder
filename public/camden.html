@@ -4056,6 +4056,23 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         let logIndexLoading = null;
         // Coming back from the log tab: pick up anything added or removed there.
         document.addEventListener('visibilitychange', () => { if (!document.hidden && logIndex) loadLogIndex(); });
+        // A log tab open beside this one (same browser) says when it saves anything; re-read
+        // the index right away so Pass / stage tags change on the cards without a refresh.
+        const logEditChannels = {};
+        if (typeof BroadcastChannel === 'function') {
+            for (const k of Object.keys(COUNTY_INFO)) {
+                if (!COUNTY_INFO[k].logPath) continue;
+                logEditChannels[k] = new BroadcastChannel(k + '-log-edits');
+                logEditChannels[k].onmessage = (ev) => {
+                    if (ev.data && ev.data.from === 'log' && logIndex && activeCounties.includes(k)) loadLogIndex();
+                };
+            }
+        }
+        // This page added to a county's log: tell open log tabs so they show it.
+        function announceLogEdit(inst) {
+            const ch = logEditChannels[countyOfCase(inst)];
+            if (ch) { try { ch.postMessage({ from: 'pipeline', at: Date.now() }); } catch (e) {} }
+        }
         function logButtonHtml(inst, address) {
             if (!COUNTY.hasLog) return '';
             const hit = logIndex && logIndex[inst];
@@ -4124,6 +4141,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
                 logIndex = logIndex || {};
                 logIndex[inst] = { id: out.property.id, stage: out.property.stage };
                 refreshLogButtons();
+                announceLogEdit(inst);
                 btn.textContent = out.existing ? 'Already in Log ↗' : 'Added ✓';
                 setTimeout(refreshLogButtons, 1800);
             } catch (e) {
@@ -4373,6 +4391,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
                 if (!r.ok) { err.textContent = out.error || 'Could not pass it'; return; }
                 logIndex = logIndex || {};
                 logIndex[inst] = { id: out.property.id, stage: out.property.stage, visited: (out.property.visits || []).length > 0 };
+                announceLogEdit(inst);
                 const container = document.querySelector(`[data-tags-for="${inst}"]`);
                 let tags = [];
                 try { tags = JSON.parse((container && container.getAttribute('data-current-tags')) || '[]'); } catch (e) {}
