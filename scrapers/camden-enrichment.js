@@ -287,8 +287,8 @@ function uspsZipForParcel(attrs) {
   return /^0[78]\d{3}$/.test(zip) ? zip : '';
 }
 
-// Bumped when the place-name / ZIP logic changes, so cases asked under the old
-// logic are asked once more on the next Resolve Addresses run.
+// Bumped when the place-name / ZIP logic changes. A case answered by older
+// logic is updated whenever it is looked up again for another reason.
 // 2: street-type words matched ("DRIVE" = "DR"), and uspsZip added.
 const USPS_LOOKUP_VERSION = 2;
 
@@ -1432,12 +1432,14 @@ async function enrichCamdenCases(data, options = {}) {
     }
 
     if (c.propertyAddress) {
-      // Backfill missing fields from already-enriched cases. The place name and
-      // ZIP are re-asked when c.uspsVersion is older than USPS_LOOKUP_VERSION, not
-      // when they are blank - '' means "asked, and the mailing address had no
-      // place name to give", which must not re-query on every run.
+      // Backfill missing fields from already-enriched cases. c.uspsTown is
+      // checked against undefined, not falsiness - '' means "asked, and the
+      // mailing address had no place name to give", which must not re-query
+      // on every run. A case answered by older place-name logic is NOT re-asked
+      // just for that (it would mean a lookup for every resolved case); it is
+      // updated when it is looked up anyway, for the fields above.
       const needsBackfill = (!c.lastSaleDate || c.dwellingUnits == null
-        || c.uspsVersion !== USPS_LOOKUP_VERSION || !c.munCode) && c.town && c.block && c.lot;
+        || c.uspsTown === undefined || !c.munCode) && c.town && c.block && c.lot;
       if (needsBackfill) {
         await delay(400);
         try {
