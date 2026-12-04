@@ -958,12 +958,21 @@ function parseBurlingtonCSV(csvText) {
     instr: header.findIndex(h => h.startsWith('instrument')), recorded: idx('recorded'),
     town: idx('townname'), block: idx('block'), lot: idx('lot'), qualifier: idx('qualifier'),
     book: idx('book'), page: idx('page'),
+    // Present only in a re-uploaded export (the team's master sheet); a raw
+    // clerk export has neither, and leaving them out then keeps the saved
+    // statuses and dockets instead of blanking them.
+    courtStatus: idx('courtcasestatus'), courtDocket: idx('docketnumber'),
   };
   if (col.direct < 0 || col.instr < 0) {
     throw new Error('Not a Burlington County Clerk export (needs Direct Party and Instrument # columns)');
   }
+  const courtCols = [col.courtStatus, col.courtDocket].filter(i => i >= 0);
+  const courtHeader = [
+    ...(col.courtStatus >= 0 ? ['Court Case Status'] : []),
+    ...(col.courtDocket >= 0 ? ['Docket Number'] : []),
+  ];
 
-  const out = ['Party Code,Name,Cross Name,Date,Type,Book Type,Book,Page,Town,Lot,Block,Instr#'];
+  const out = [['Party Code', 'Name', 'Cross Name', 'Date', 'Type', 'Book Type', 'Book', 'Page', 'Town', 'Lot', 'Block', 'Instr#', ...courtHeader].join(',')];
   const seen = new Set();
   let droppedGovernment = 0;
   const cell = (v, i) => (i >= 0 ? (v[i] || '').trim() : '');
@@ -980,6 +989,7 @@ function parseBurlingtonCSV(csvText) {
     out.push([
       partyCode, name, cross, cell(v, col.recorded), cell(v, col.type) || 'LIS PENDENS', '',
       cell(v, col.book), cell(v, col.page), town === 'UNKNOWN' ? '' : town, lot, cell(v, col.block), instr,
+      ...courtCols.map(i => cell(v, i)),
     ].map(csvField).join(','));
   };
 
