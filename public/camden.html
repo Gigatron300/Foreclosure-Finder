@@ -3573,8 +3573,13 @@
             // general search, so drop the Twp / Township / Boro / Borough. The "_rb/"
             // ending makes Zillow open the home's own page when the address matches
             // one home (as the Sheriff Sales page does).
+            // The postal town and ZIP (uspsTown / uspsZip, from the owner's mailing
+            // address when they get mail at the property) pin the exact home: a
+            // Gloucester Twp house is "MAGNOLIA, NJ 08049", and "GLOUCESTER" alone
+            // would be read as Gloucester City.
             const zillowTown = c.uspsTown || String(town).replace(/\s+(TWP|TOWNSHIP|BORO|BOROUGH)\.?$/i, '');
-            const zillowUrl = hasAddr ? `https://www.zillow.com/homes/${encodeURIComponent(`${address}, ${zillowTown}, NJ`)}_rb/` : '';
+            const zillowQuery = `${address}, ${zillowTown}, NJ${c.uspsZip ? ' ' + c.uspsZip : ''}`;
+            const zillowUrl = hasAddr ? `https://www.zillow.com/homes/${encodeURIComponent(zillowQuery)}_rb/` : '';
             const canLoadStreetView = hasAddr && authToken;
 
             const streetViewUrl = canLoadStreetView

@@ -62,8 +62,8 @@ const OUT_FIELDS = [
   'PCLBLOCK', 'PCLLOT', 'PCLQCODE', 'PCL_MUN', 'MUN_NAME', 'COUNTY',
   'PROP_LOC', 'PROP_CLASS', 'BLDG_DESC',
   // Owner's mailing address - used to recover the USPS place name. See
-  // uspsPlaceForParcel().
-  'ST_ADDRESS', 'CITY_STATE',
+  // uspsPlaceForParcel() and uspsZipForParcel().
+  'ST_ADDRESS', 'CITY_STATE', 'ZIP_CODE',
   'LAND_VAL', 'IMPRVT_VAL', 'NET_VALUE',
   'SALE_PRICE', 'DEED_DATE', 'DEED_BOOK', 'DEED_PAGE',
   'YR_CONSTR', 'ADD_LOTS1', 'CALC_ACRE', 'DWELL'
@@ -252,6 +252,17 @@ const PLACE_NAME_ALIASES = {
 // mailing address of "48 LAMP POST LANE"). Folding both sides cannot mistake
 // two different addresses for each other - they would have to differ by
 // nothing but those substitutions.
+// Street-type and direction words spelled out in one record and abbreviated in
+// the other ("38 SAN DIEGO DRIVE" on the parcel, "38 SAN DIEGO DR" on the owner's
+// mailing address) are the same street.
+const STREET_WORD_ABBREV = {
+  AVENUE: 'AVE', AV: 'AVE', STREET: 'ST', ROAD: 'RD', DRIVE: 'DR', LANE: 'LN',
+  COURT: 'CT', PLACE: 'PL', BOULEVARD: 'BLVD', TERRACE: 'TER', TERR: 'TER',
+  CIRCLE: 'CIR', PARKWAY: 'PKWY', HIGHWAY: 'HWY', SQUARE: 'SQ', TRAIL: 'TRL',
+  ALLEY: 'ALY', TURNPIKE: 'TPKE', EXTENSION: 'EXT', CROSSING: 'XING',
+  NORTH: 'N', SOUTH: 'S', EAST: 'E', WEST: 'W', MOUNT: 'MT',
+};
+
 function sameStreetAddress(a, b) {
   // Only digits sitting inside a word are folded - a digit flanked by letters
   // is a typo, a digit standing on its own is the house number.
@@ -260,9 +271,33 @@ function sameStreetAddress(a, b) {
     .replace(/[^A-Z0-9]+/g, ' ')
     .replace(/([A-Z])0/g, '$1O').replace(/0([A-Z])/g, 'O$1')
     .replace(/([A-Z])1/g, '$1I').replace(/1([A-Z])/g, 'I$1')
-    .trim();
+    .trim()
+    .split(' ')
+    .map(word => STREET_WORD_ABBREV[word] || word)
+    .join(' ');
   const left = norm(a);
   return !!left && left === norm(b);
+}
+
+// The property's ZIP, from the owner's mailing ZIP when the owner gets mail at
+// the property itself; '' otherwise. NJ ZIPs start 07 or 08.
+function uspsZipForParcel(attrs) {
+  if (!attrs || !sameStreetAddress(attrs.ST_ADDRESS, attrs.PROP_LOC)) return '';
+  const zip = String(attrs.ZIP_CODE || '').trim().slice(0, 5);
+  return /^0[78]\d{3}$/.test(zip) ? zip : '';
+}
+
+// Bumped when the place-name / ZIP logic changes, so cases asked under the old
+// logic are asked once more on the next Resolve Addresses run.
+// 2: street-type words matched ("DRIVE" = "DR"), and uspsZip added.
+const USPS_LOOKUP_VERSION = 2;
+
+// '' is a real answer for both - the mailing address could not vouch for one -
+// so they are always written, and the version records which logic answered.
+function setUspsFields(c, result) {
+  c.uspsTown = result.uspsTown || '';
+  c.uspsZip = result.uspsZip || '';
+  c.uspsVersion = USPS_LOOKUP_VERSION;
 }
 
 // The USPS place name for a parcel, or '' when the mailing address cannot
@@ -1302,6 +1337,7 @@ function toParcelResult(features, county) {
     propertyAddress: (attrs.PROP_LOC || '').trim(),
     municipality: (attrs.MUN_NAME || '').trim(),
     uspsTown: uspsPlaceForParcel(attrs, county),
+    uspsZip: uspsZipForParcel(attrs),
     propertyClass: attrs.PROP_CLASS || '',
     buildingDesc: (attrs.BLDG_DESC || '').trim(),
     landValue: attrs.LAND_VAL,
@@ -1366,7 +1402,7 @@ async function enrichCamdenCases(data, options = {}) {
         // The parcel is in hand either way - take the place name and
         // municipality code off it while we are here.
         if (result && !result.ambiguous && !result.needsReview) {
-          if (c.uspsTown === undefined) c.uspsTown = result.uspsTown || '';
+          if (c.uspsVersion !== USPS_LOOKUP_VERSION) setUspsFields(c, result);
           if (!c.munCode && result.matchedMunCode) c.munCode = result.matchedMunCode;
         }
 
@@ -1396,12 +1432,12 @@ async function enrichCamdenCases(data, options = {}) {
     }
 
     if (c.propertyAddress) {
-      // Backfill missing fields from already-enriched cases. c.uspsTown is
-      // checked against undefined, not falsiness - '' means "asked, and the
-      // mailing address had no place name to give", which must not re-query
-      // on every run.
+      // Backfill missing fields from already-enriched cases. The place name and
+      // ZIP are re-asked when c.uspsVersion is older than USPS_LOOKUP_VERSION, not
+      // when they are blank - '' means "asked, and the mailing address had no
+      // place name to give", which must not re-query on every run.
       const needsBackfill = (!c.lastSaleDate || c.dwellingUnits == null
-        || c.uspsTown === undefined || !c.munCode) && c.town && c.block && c.lot;
+        || c.uspsVersion !== USPS_LOOKUP_VERSION || !c.munCode) && c.town && c.block && c.lot;
       if (needsBackfill) {
         await delay(400);
         try {
@@ -1414,7 +1450,7 @@ async function enrichCamdenCases(data, options = {}) {
               c.dwellingUnits = result.dwellingUnits;
             }
             if (!result.needsReview) {
-              if (c.uspsTown === undefined) c.uspsTown = result.uspsTown || '';
+              if (c.uspsVersion !== USPS_LOOKUP_VERSION) setUspsFields(c, result);
               if (!c.munCode && result.matchedMunCode) c.munCode = result.matchedMunCode;
             }
           }
@@ -1485,7 +1521,7 @@ async function enrichCamdenCases(data, options = {}) {
         c.dwellingUnits = result.dwellingUnits;
         // '' is a real answer here - the mailing address could not vouch for a
         // place name - so the field is always written, never left undefined.
-        c.uspsTown = result.uspsTown || '';
+        setUspsFields(c, result);
         c.munCode = result.matchedMunCode || '';
         c.enrichmentSource = 'NJ MOD-IV via ArcGIS REST';
         c.enrichedAt = new Date().toISOString();

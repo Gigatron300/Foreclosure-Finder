@@ -1719,7 +1719,7 @@ function pushScoreHistory(caseObj, annotations) {
 const CAMDEN_ENRICH_FIELDS = [
   'propertyAddress', 'assessedValue', 'landValue', 'improvementValue',
   'buildingDesc', 'yearConstructed', 'lastSalePrice', 'lastSaleDate',
-  'propertyClass', 'ownerOfRecord', 'dwellingUnits', 'uspsTown', 'munCode',
+  'propertyClass', 'ownerOfRecord', 'dwellingUnits', 'uspsTown', 'uspsZip', 'uspsVersion', 'munCode',
   'enrichmentSource', 'enrichedAt'
 ];
 
