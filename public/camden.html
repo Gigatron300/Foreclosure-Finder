@@ -4056,6 +4056,10 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         let logIndexLoading = null;
         // Coming back from the log tab: pick up anything added or removed there.
         document.addEventListener('visibilitychange', () => { if (!document.hidden && logIndex) loadLogIndex(); });
+        // Side-by-side windows never go hidden, so also re-read on clicking into this window,
+        // and every 10s while it's showing (catches teammates' changes on other computers too).
+        window.addEventListener('focus', () => { if (logIndex) loadLogIndex(); });
+        setInterval(() => { if (!document.hidden && logIndex) loadLogIndex(); }, 10000);
         // A log tab open beside this one (same browser) says when it saves anything; re-read
         // the index right away so Pass / stage tags change on the cards without a refresh.
         const logEditChannels = {};
@@ -4111,6 +4115,8 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
                         if (index) Object.assign(merged, index);
                         else for (const [inst, hit] of Object.entries(logIndex || {})) if (countyOfCase(inst) === k) merged[inst] = hit;
                     }
+                    // Unchanged (the usual poll): leave the cards alone so a tag being typed survives.
+                    if (logIndex && JSON.stringify(merged) === JSON.stringify(logIndex)) return;
                     logIndex = merged;
                     refreshLogButtons();
                     refreshLogStatus();
