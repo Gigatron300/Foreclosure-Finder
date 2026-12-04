@@ -3569,6 +3569,12 @@
             // Twp, NJ").
             const fullAddress = hasAddr ? `${address}, ${geoTown}, NJ` : '';
             const encodedAddress = encodeURIComponent(fullAddress);
+            // Zillow doesn't match the clerk's "MAPLE SHADE TWP" and falls back to a
+            // general search, so drop the Twp / Township / Boro / Borough. The "_rb/"
+            // ending makes Zillow open the home's own page when the address matches
+            // one home (as the Sheriff Sales page does).
+            const zillowTown = c.uspsTown || String(town).replace(/\s+(TWP|TOWNSHIP|BORO|BOROUGH)\.?$/i, '');
+            const zillowUrl = hasAddr ? `https://www.zillow.com/homes/${encodeURIComponent(`${address}, ${zillowTown}, NJ`)}_rb/` : '';
             const canLoadStreetView = hasAddr && authToken;
 
             const streetViewUrl = canLoadStreetView
@@ -3735,7 +3741,7 @@
                             ${hasAddr ? `
                                 <div style="display:flex;gap:8px;">
                                     <a href="${mapsUrl}" target="_blank" class="maps-link">Maps</a>
-                                    <a href="https://www.zillow.com/homes/${encodedAddress}" target="_blank" style="background:#006AFF;color:#fff!important;padding:6px 12px;border-radius:6px;font-size:0.8rem;text-decoration:none;">Zillow</a>
+                                    <a href="${zillowUrl}" target="_blank" style="background:#006AFF;color:#fff!important;padding:6px 12px;border-radius:6px;font-size:0.8rem;text-decoration:none;">Zillow</a>
                                     <a href="#" onclick="event.preventDefault();manualAddress('${c.instrumentNumber}','${(c.propertyAddress||'').replace(/'/g,"\\'")}')" style="background:var(--surface);border:1px solid var(--border-strong);color:var(--ink)!important;padding:5px 12px;border-radius:6px;font-size:0.8rem;text-decoration:none;">Edit Addr</a>
                                 </div>
                             ` : '<span></span>'}
