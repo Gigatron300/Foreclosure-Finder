@@ -2971,6 +2971,18 @@ app.get(COUNTY_API + '/court-status-cases', async (req, res) => {
       trackedSet = new Set(Object.entries(annotations)
         .filter(([, a]) => Array.isArray(a && a.userTags) && a.userTags.includes('TRACK'))
         .map(([instrumentNumber]) => instrumentNumber));
+      // Cards linked to the county Log lose their TRACK tag: there, TRACK follows the
+      // Log's table, so a case is tracked when its Log entry is in Continue to Track.
+      if (county.hasLog) {
+        try {
+          const logIndex = await camdenLogCaseIndex(county);
+          for (const [inst, entry] of Object.entries(logIndex)) {
+            if (entry && entry.stage === 'track') trackedSet.add(inst);
+          }
+        } catch (e) {
+          console.warn(`${county.label} Log index failed for tracked cases:`, e.message);
+        }
+      }
     }
 
     // Filter to cases that need court status
