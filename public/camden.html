@@ -2394,8 +2394,8 @@
         const MAP_TAG_COLORS = [['VISITED', '#2563EB'], ['PURSUE', '#16A34A'], ['PASS', 'ink'], ['DOCS PULLED', '#7C3AED']];   // 'ink' = black, or near-white in the dark theme so it stays visible
         // Card tags plus the Camden Log's decision, so Pursue / Pass from the log color the dot.
         function mapTagsFor(c) {
-            const tags = (c.userTags || []).slice();
             const hit = typeof logIndex !== 'undefined' && logIndex && logIndex[c.instrumentNumber];
+            const tags = (c.userTags || []).filter(t => !(hit && t === 'DOCS PULLED'));   // gone once it's in the log
             if (hit && (hit.stage === 'pursue' || hit.stage === 'uc')) tags.push('PURSUE');
             if (hit && hit.stage === 'pass') tags.push('PASS');
             if (hit && hit.visited) tags.push('VISITED');
@@ -3988,7 +3988,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             const hit = cardLog(c);
             if (!hit) return tags;
             if (hit.visited) tags = tags.filter(t => t !== 'VISITED');
-            tags = tags.filter(t => t !== 'TRACK');
+            tags = tags.filter(t => t !== 'TRACK' && t !== 'DOCS PULLED');   // the server drops both once it's in the log
             const out = [];
             if (LOG_TAG_FOR_STAGE[hit.stage]) out.push(LOG_TAG_FOR_STAGE[hit.stage]);
             if (hit.visited) out.push('VISITED');
@@ -4331,7 +4331,9 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             // A VISITED from the log replaces a hand-typed one, so it shows once.
             const hit = logIndex && logIndex[instrumentNumber];
             if (hit && hit.visited) tags = tags.filter(t => t !== 'VISITED');
-            if (hit) tags = tags.filter(t => t !== 'TRACK');   // TRACK follows the log for linked cards
+            // TRACK follows the log for linked cards, and DOCS PULLED goes once it's in the
+            // log (the server drops it too; this card may still hold the tags it loaded with).
+            if (hit) tags = tags.filter(t => t !== 'TRACK' && t !== 'DOCS PULLED');
             const pills = logStatusPillHtml(instrumentNumber) + tags.map(tag =>
                 `<span class="tag-pill">${tag}<button onclick="removeTag('${instrumentNumber}','${tag.replace(/'/g, "\\'")}')">✕</button></span>`
             ).join('');

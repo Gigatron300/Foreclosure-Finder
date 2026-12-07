@@ -2525,7 +2525,9 @@ app.patch(COUNTY_API + '/log/properties/:id', requireTracker, async (req, res) =
       return { property: p, prevStage };
     });
     if (result.error) return res.status(result.status).json({ error: result.error });
-    try { await syncCamdenCardForStage(result.property, result.prevStage, county); } catch (e) { console.warn('Camden card tag sync failed:', e.message); }
+    // Any save (a stage move to Track included, or a docket edit that links the case)
+    // clears the card's DOCS PULLED: it's in the log now.
+    try { await syncCamdenCardForStage(result.property, result.prevStage, county); await clearDocsPulledForLogged(result.property, county); } catch (e) { console.warn('Camden card tag sync failed:', e.message); }
     res.json({ property: withCourt(result.property, await camdenCourtMatcher(county)) });
   } catch (e) {
     res.status(500).json({ error: e.message });
