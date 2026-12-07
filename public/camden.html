@@ -2853,9 +2853,10 @@
                 const countyPick = selectedCountyFilter();
                 const countyCases = (data.cases || []).filter(c => !countyPick || c._county === countyPick);
                 const allCases = TRACK_VIEW
-                    ? countyCases.filter(c => (c.userTags || []).includes('TRACK') || (c.log && c.log.stage === 'track'))
+                    ? countyCases.filter(c => { const hit = cardLog(c); return hit ? hit.stage === 'track' : (c.userTags || []).includes('TRACK'); })
                     : countyCases;
                 let cases = allCases;
+                tagFilterCases = allCases;
                 populateTagFilter(allCases);
                 populateTownFilter(allCases, selectedTowns);
 
@@ -3976,9 +3977,15 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         // The tags a card shows: its own tags plus the grey ones from the Camden Log
         // (c.log comes with the card data). Used by the Tag filter.
         const LOG_TAG_FOR_STAGE = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK' };
+        // A card's Log entry, from the live log index (re-read every 10s and when the
+        // log saves), the same source as the card's pills. c.log is only as fresh as the
+        // last full data load, so it's used just until the index exists.
+        function cardLog(c) {
+            return logIndex ? (logIndex[c.instrumentNumber] || null) : (c.log || null);
+        }
         function cardShownTags(c) {
             let tags = (c.userTags || []).slice();
-            const hit = c.log;
+            const hit = cardLog(c);
             if (!hit) return tags;
             if (hit.visited) tags = tags.filter(t => t !== 'VISITED');
             tags = tags.filter(t => t !== 'TRACK');
@@ -4053,6 +4060,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         // "+ Log" adds the card's property to the Camden Log (address, docket, case link,
         // lien type filled in). Once it's there the button reads "In Log" and opens the entry.
         let logIndex = null;   // { instrumentNumber: { id, stage } }, from the log
+        let tagFilterCases = null;   // the cards the Tag filter's counts last described
         let logIndexLoading = null;
         // Coming back from the log tab: pick up anything added or removed there.
         document.addEventListener('visibilitychange', () => { if (!document.hidden && logIndex) loadLogIndex(); });
@@ -4120,6 +4128,10 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
                     logIndex = merged;
                     refreshLogButtons();
                     refreshLogStatus();
+                    // The Tag filter and Track view sort cards by their log stage too:
+                    // re-run them so a Pass / Track set in the log moves the card now.
+                    if (TRACK_VIEW || getSelectedCheckboxValues('tagFilterOptions').length) loadData(false);
+                    else if (tagFilterCases) populateTagFilter(tagFilterCases);
                 })
                 .catch(() => {})
                 .finally(() => { logIndexLoading = null; });
