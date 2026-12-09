@@ -3085,9 +3085,20 @@
         // Keys carry the county ("camden|...") so a sale is only matched to a case in the
         // same county (see getCamdenSheriffAddressKeys).
         function getCaseSheriffKeys(c) {
-            if (!c || !c.propertyAddress) return [];
+            if (!c) return [];
             const county = c._county || countyOfCase(c.instrumentNumber);
-            return getStreetTownMatchKeys(c.propertyAddress, c.town).map(k => county + '|' + k);
+            const keys = c.propertyAddress ? getStreetTownMatchKeys(c.propertyAddress, c.town).map(k => county + '|' + k) : [];
+            const docket = sheriffDocketKey(c.courtDocketNumber);
+            if (docket) keys.push(county + '|' + docket);
+            return keys;
+        }
+
+        // Docket fallback for when the address keys miss: CivilView lists the postal
+        // city (LAUREL SPRINGS) where the case has the municipality (GLOUCESTER TWP).
+        // "F888125" (CivilView) and "SWCF008881-25" (court) both become DOCKET|888125.
+        function sheriffDocketKey(value) {
+            const digits = String(value || '').replace(/\D/g, '').replace(/^0+/, '');
+            return digits.length >= 4 ? 'DOCKET|' + digits : '';
         }
 
         // Sales that left the open list, keyed by case instrument number:
@@ -3209,6 +3220,8 @@
                         const data = await r.json();
                         for (const p of data.properties || []) {
                             for (const key of getStreetTownMatchKeys(p.address, p.city || p.township)) set.add(k + '|' + key);
+                            const docket = sheriffDocketKey(p.courtCase);
+                            if (docket) set.add(k + '|' + docket);
                         }
                     }));
                     camdenSheriffAddressKeys = set;
