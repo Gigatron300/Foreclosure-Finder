@@ -2779,7 +2779,8 @@
                 const key = getAddressRepeatKey(c);
                 const repeatCount = key ? (addressCounts.get(key) || 1) : 1;
                 const caseSheriffKeys = getCaseSheriffKeys(c);
-                const onSheriffSale = caseSheriffKeys.some(k => sheriffKeys.has(k));
+                const saleKey = caseSheriffKeys.find(k => sheriffKeys.has(k));
+                const onSheriffSale = saleKey ? sheriffKeys.get(saleKey) : null;
                 const sheriffOutcome = onSheriffSale ? null : (sheriffOutcomes && sheriffOutcomes[String(c.instrumentNumber)]) || null;
                 return createCard(c, repeatCount, onSheriffSale, sheriffOutcome);
             }).join('');
@@ -3212,23 +3213,25 @@
 
             camdenSheriffAddressKeysPromise = (async () => {
                 try {
-                    const set = new Set();
+                    // key -> the sale it came from, so the card tag can show the sale date.
+                    const set = new Map();
                     await Promise.all(activeCounties.map(async k => {
                         const r = await fetch('/api/properties?county=' + encodeURIComponent(COUNTY_INFO[k].sheriffCounty), {
                             headers: { 'X-Auth-Token': authToken }
                         });
                         const data = await r.json();
                         for (const p of data.properties || []) {
-                            for (const key of getStreetTownMatchKeys(p.address, p.city || p.township)) set.add(k + '|' + key);
+                            const sale = { salesDate: p.salesDate || '', status: p.status || '', sheriffNumber: p.sheriffNumber || '' };
+                            for (const key of getStreetTownMatchKeys(p.address, p.city || p.township)) set.set(k + '|' + key, sale);
                             const docket = sheriffDocketKey(p.courtCase);
-                            if (docket) set.add(k + '|' + docket);
+                            if (docket) set.set(k + '|' + docket, sale);
                         }
                     }));
                     camdenSheriffAddressKeys = set;
                     return set;
                 } catch (e) {
                     console.warn('Unable to load Camden sheriff address set:', e.message);
-                    camdenSheriffAddressKeys = new Set();
+                    camdenSheriffAddressKeys = new Map();
                     return camdenSheriffAddressKeys;
                 }
             })();
@@ -3550,7 +3553,8 @@
             }, 1500);
         }
 
-        function createCard(c, repeatCount = 1, onSheriffSale = false, sheriffOutcome = null) {
+        // onSheriffSale: the matched open sale ({ salesDate, status, sheriffNumber }) or null.
+        function createCard(c, repeatCount = 1, onSheriffSale = null, sheriffOutcome = null) {
             const address = c.propertyAddress || 'Address pending';
             // A few clerk rows have no town; the parcel lookup's municipality fills in.
             const town = c.town || c.resolvedMunicipality || '';
@@ -3712,7 +3716,7 @@
                             <div class="property-address${hasAddr ? ' copyable' : ''}"${copyAttrs}>${address}</div>
                             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
                                 ${wippUrl ? `<a href="${wippUrl}" target="_blank" rel="noopener" class="wipp-link" title="Open the WIPP tax lookup for ${town}">WIPP</a>` : ''}
-                                ${onSheriffSale ? `<span class="sheriff-flag" title="This address appears in Sheriff Sales data"><span class="sheriff-dot"></span>On Sheriff Sale</span>` : ''}
+                                ${onSheriffSale ? `<span class="sheriff-flag" title="${escHtml(['Sheriff sale scheduled' + (onSheriffSale.salesDate ? ' for ' + onSheriffSale.salesDate : ''), onSheriffSale.status, onSheriffSale.sheriffNumber && 'Sheriff # ' + onSheriffSale.sheriffNumber].filter(Boolean).join(' · '))}"><span class="sheriff-dot"></span>On Sheriff Sale${onSheriffSale.salesDate ? `<span class="sheriff-flag-date">${escHtml(onSheriffSale.salesDate)}</span>` : ''}</span>` : ''}
                                 ${sheriffOutcome ? sheriffOutcomeBadge(sheriffOutcome) : ''}
                                 ${(() => { const info = defendantRecord(c); return info ? repeatDefendantBadge(info) : ''; })()}
                                 ${isRepeatAddress ? `<span class="repeat-flag" title="This address appears in ${repeatCount} cases"><span class="repeat-dot"></span>Repeat x${repeatCount}</span>` : ''}
