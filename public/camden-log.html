@@ -45,7 +45,7 @@ window.PIPELINE_PATH = "/nj-pipeline";
   --sans: 'Montserrat', -apple-system, BlinkMacSystemFont, sans-serif;
   /* stage colors, Monday-style group stripes */
   --st-log: #7a7a74; --st-review: #c98a12; --st-pursue: #1f8a3a;
-  --st-track: #2a78d6; --st-uc: #7b4bc4; --st-pass: #a33b3b; --st-reo: #0f8a8a;
+  --st-track: #2a78d6; --st-uc: #7b4bc4; --st-pass: #a33b3b; --st-sheriff: #c2410c; --st-reo: #0f8a8a;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -69,7 +69,7 @@ window.PIPELINE_PATH = "/nj-pipeline";
   --shadow: 0 18px 48px rgba(0,0,0,0.5);
   --brand-gold: #D4A24A; --brand-gold-hover: #E0B865; --brand-gold-dark: #E0B865;
   --st-log: #a3a39c; --st-review: #e0a53a; --st-pursue: #3cb35a;
-  --st-track: #5b9df0; --st-uc: #a07be0; --st-pass: #d46a6a; --st-reo: #3cc2c2;
+  --st-track: #5b9df0; --st-uc: #a07be0; --st-pass: #d46a6a; --st-sheriff: #f08a4b; --st-reo: #3cc2c2;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -454,7 +454,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .tab-sep { width: 1px; background: var(--hairline); margin: 8px 6px; flex: 0 0 auto; }
 .tab.visit .count { background: var(--accent-soft); color: var(--accent-ink); }
 .btn.visited { background: var(--good-soft); color: var(--good); border-color: transparent; }
-/* ----- REO / Sheriff: reach-out log ----- */
+/* ----- Sheriff Sale / REO: reach-out log ----- */
 .method-pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--accent-soft); color: var(--accent-ink); white-space: nowrap; }
 .method-pill.Call, .method-pill.Voicemail { background: var(--good-soft); color: var(--good); }
 .method-pill.Text { background: var(--warn-soft); color: var(--warn); }
@@ -466,7 +466,26 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .reach-form .lbl { font-size: 12px; color: var(--ink-3); }
 .auto-val { color: var(--ink-2); }
 .due { color: var(--crit); font-weight: 700; }
-.reo-banner { margin: 10px 0 0; padding: 10px 12px; border: 1px dashed var(--st-reo); border-radius: var(--radius); font-size: 13px; background: var(--surface); }
+.ct-card { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--hairline); border-radius: var(--radius); padding: 9px 11px; margin-bottom: 8px; background: var(--surface); }
+.ct-main { flex: 1; min-width: 0; font-size: 13px; }
+.ct-role { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--surface-2); color: var(--ink-2); margin-left: 4px; }
+.ct-sub { color: var(--ink-2); font-size: 12.5px; }
+.ct-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 3px; font-size: 12.5px; }
+.ct-links a { color: var(--accent-ink); text-decoration: none; font-weight: 600; }
+.ct-links a:hover { text-decoration: underline; }
+.ct-notes { color: var(--ink-2); font-size: 12.5px; margin-top: 4px; white-space: pre-wrap; }
+.ct-actions { display: flex; gap: 6px; align-items: center; flex: 0 0 auto; }
+.ct-link-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 4px 0 6px; }
+.ct-link-row input { flex: 1; min-width: 200px; padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface); }
+.ct-suggest { font-size: 12.5px; margin-top: 4px; }
+.ct-used { font-size: 12px; color: var(--ink-3); margin-top: 4px; }
+.ct-used button { font-size: 12px; }
+.ct-hist { margin-top: 4px; font-size: 12.5px; }
+.ct-hist summary { cursor: pointer; color: var(--accent-ink); font-weight: 600; font-size: 12px; }
+.ct-hist .visit-row { font-size: 12.5px; }
+.reach-form select { padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface); max-width: 260px; }
+.modal.xwide { width: min(760px, 100%); }
+.reo-banner { margin: 10px 0 0; padding: 10px 12px; border: 1px dashed var(--stage-color, var(--st-reo)); border-radius: var(--radius); font-size: 13px; background: var(--surface); }
 .reo-banner ul { margin: 6px 0 0; padding-left: 18px; }
 .reo-banner li { margin: 3px 0; }
 
@@ -554,6 +573,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     <div class="actions">
       <span id="whoChip"></span>
       <button class="btn" id="importBtn" style="display:none">Import from Excel</button>
+      <button class="btn" id="contactsBtn">Contacts</button>
       <button class="btn" id="columnsBtn" style="display:none">Columns</button>
       <button class="btn primary" id="addBtn">+ Add property</button>
     </div>
@@ -681,6 +701,38 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 <datalist id="lienTypes">
   <option value="Mortgage"><option value="Tax"><option value="Condo Dues"><option value="HOA"><option value="Tax + Mortgage">
 </datalist>
+
+<div class="modal-bg" id="contactsModal">
+  <div class="modal xwide" role="dialog" aria-labelledby="contactsTitle">
+    <h2 id="contactsTitle">Contacts</h2>
+    <p class="lead">Plaintiffs, servicers and their attorneys, shared by the Camden and Burlington Logs. Link them to properties from a property's panel on the Sheriff Sale or REO table; every email or call you log with them shows here.</p>
+    <div class="ct-link-row"><input type="search" id="ctSearch" placeholder="Search name, company, email, phone…" aria-label="Search contacts"><button class="btn small primary" id="ctNewBtn">+ New contact</button></div>
+    <div id="ctListBox"></div>
+    <div class="bar"><button class="btn" data-close="contactsModal">Close</button></div>
+  </div>
+</div>
+
+<div class="modal-bg" id="contactModal">
+  <div class="modal" role="dialog" aria-labelledby="contactTitle">
+    <h2 id="contactTitle">New contact</h2>
+    <p class="lead" id="contactLead"></p>
+    <div class="grid two">
+      <div class="field"><label for="ctName">Name</label><input id="ctName" placeholder="Jane Doe"></div>
+      <div class="field"><label for="ctRole">Role</label><select id="ctRole"></select></div>
+      <div class="field"><label for="ctOrg">Company</label><input id="ctOrg" placeholder="Wells Fargo, KML Law Group…"></div>
+      <div class="field"><label for="ctTitle">Title</label><input id="ctTitle" placeholder="REO asset manager, paralegal…"></div>
+      <div class="field"><label for="ctEmail">Email</label><input id="ctEmail" type="email" placeholder="name@company.com"></div>
+      <div class="field"><label for="ctPhone">Phone</label><input id="ctPhone" placeholder="215-555-0100 ext 12"></div>
+      <div class="field wide"><label for="ctNotes">Notes</label><textarea id="ctNotes" rows="3" placeholder="Best time to call, who handles NJ REO, loan # format…"></textarea></div>
+    </div>
+    <div class="err" id="ctErr"></div>
+    <div class="bar">
+      <button class="btn danger" id="ctDelete" style="margin-right:auto;display:none">Delete contact</button>
+      <button class="btn" data-close="contactModal">Cancel</button>
+      <button class="btn primary" id="ctSave">Save</button>
+    </div>
+  </div>
+</div>
 
 <div class="toast" id="toast"></div>
 </div>
@@ -844,7 +896,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     signoff: { label: "Sign-off", get: p => p.signedOffAt ? sortDate(p.signedOffAt) : 0, html: p => p.signedOffAt ? stamp(p.signedOffBy, p.signedOffAt) : (canSign() ? '<button class="btn small good" data-signoff="' + p.id + '">Sign off</button>' : '<span class="pending">Pending</span>') },
     comments: { label: "Notes", cls: "c", get: p => (p.comments || []).length, html: p => { const n = (p.comments || []).length; return '<span class="ccount' + (n ? " has" : "") + '">' + chatIcon() + (n || "") + "</span>"; } }
   };
-  // REO / Sheriff columns. Plaintiff and Plaintiff owned fall back to what the
+  // Sheriff Sale / REO columns. Plaintiff and Plaintiff owned fall back to what the
   // Sheriff Sales data says (grey) until someone types their own.
   Object.assign(BUILTINS, {
     owned: { label: "Plaintiff owned", get: p => ownedDate(p), html: p => ownedCell(p), edit: { kind: "date", field: "plaintiffOwnedDate" } },
@@ -864,6 +916,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   }
   function plaintiffOf(p) { return p.plaintiff || (p.sheriffAuto && p.sheriffAuto.plaintiff) || (p.court && p.court.plaintiff) || ""; }
   function contactCell(p) {
+    const linked = linkedContacts(p);
+    if (linked.length) {
+      const c = linked[0];
+      return '<span title="' + esc(linked.map(x => contactLabel(x) + (x.phone ? " " + x.phone : "")).join("\n")) + '">' + esc(c.name) +
+        (c.email || c.phone ? ' <span class="auto-val">' + esc(c.email || c.phone) + "</span>" : "") +
+        (linked.length > 1 ? ' <span class="more">+' + (linked.length - 1) + "</span>" : "") + "</span>";
+    }
     if (p.plaintiffContact) return esc(String(p.plaintiffContact).split("\n").filter(Boolean).join(" · "));
     const a = p.sheriffAuto;
     return a && a.attorney ? '<span class="auto-val" title="Plaintiff\u2019s attorney on the sheriff listing">Atty: ' + esc(a.attorney) + (a.attorneyPhone ? " " + esc(a.attorneyPhone) : "") + "</span>" : addHint();
@@ -890,6 +949,118 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     ).join("") + (limit && all.length > limit ? '<div class="peek-more">+' + (all.length - limit) + " older · open the property for all of them</div>" : "") + "</div>";
   }
   let reachMethod = "Email";
+  let reachContactId = null; // preselected after clicking a contact's email / phone
+
+  // ---------- contacts (one list shared by every county Log) ----------
+  const contactById = id => (data.contacts || []).find(c => c.id === id);
+  function linkedContacts(p) { return (p.contactIds || []).map(contactById).filter(Boolean); }
+  function contactLabel(c) { return c.name + (c.org && c.org !== c.name ? " — " + c.org : "") + (c.email ? " <" + c.email + ">" : ""); }
+  const sameText = (a, b) => !!a && !!b && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+  function contactCardHtml(c, p) {
+    const sub = [c.title, c.org && c.org !== c.name ? c.org : ""].filter(Boolean).join(", ");
+    return '<div class="ct-card"><div class="ct-main"><b>' + esc(c.name) + '</b><span class="ct-role">' + esc(c.role) + "</span>" +
+      (sub ? '<div class="ct-sub">' + esc(sub) + "</div>" : "") +
+      '<div class="ct-links">' + (c.email ? '<a href="mailto:' + esc(c.email) + '" data-ctreach="Email" data-ct="' + c.id + '">✉ ' + esc(c.email) + "</a>" : "") +
+      (c.phone ? '<a href="tel:' + esc(String(c.phone).replace(/[^\d+]/g, "")) + '" data-ctreach="Call" data-ct="' + c.id + '">☎ ' + esc(c.phone) + "</a>" : "") + "</div>" +
+      (c.notes ? '<div class="ct-notes">' + linkify(c.notes) + "</div>" : "") +
+      (p ? "" : contactUsageHtml(c)) + "</div>" +
+      '<div class="ct-actions"><button class="linkish" data-ctedit="' + c.id + '">Edit</button>' +
+      (p ? '<button class="icon-btn" data-ctunlink="' + c.id + '" title="Unlink from this property" aria-label="Unlink from this property" style="font-size:16px">×</button>' : "") + "</div></div>";
+  }
+  // On the contact list: the properties they're linked to here, and every reach-out to them.
+  function contactUsageHtml(c) {
+    const props = data.properties.filter(p => (p.contactIds || []).includes(c.id));
+    const reach = [];
+    data.properties.forEach(p => (p.reachOuts || []).forEach(r => { if (r.contactId === c.id) reach.push({ r, p }); }));
+    reach.sort((a, b) => String(b.r.date).localeCompare(String(a.r.date)));
+    return (props.length ? '<div class="ct-used">On ' + props.map(p => '<button class="linkish" data-ctopen="' + p.id + '">' + esc(String(p.address).split(",")[0]) + "</button>").join(", ") + "</div>"
+                         : '<div class="ct-used">Not linked to a ' + esc(COUNTY_LABEL) + " property</div>") +
+      (reach.length ? '<details class="ct-hist"><summary>' + reach.length + " reach-out" + (reach.length === 1 ? "" : "s") + " · last " + esc(ymd(reach[0].r.date)) + "</summary>" +
+        reach.map(({ r, p }) => '<div class="visit-row">' + avatar(r.by) + '<span class="method-pill ' + esc(r.method) + '">' + esc(r.method) + "</span><span>" + esc(ymd(r.date)) + "</span>" +
+          '<button class="linkish" data-ctopen="' + p.id + '">' + esc(String(p.address).split(",")[0]) + "</button>" + (r.note ? '<span class="vnote" title="' + esc(r.note) + '">' + esc(r.note) + "</span>" : "") + "</div>").join("") + "</details>" : "");
+  }
+  // The Sheriff Sale / REO panel's Contacts section.
+  function propertyContactsHtml(p) {
+    const linked = linkedContacts(p);
+    const others = (data.contacts || []).filter(c => !(p.contactIds || []).includes(c.id));
+    const a = p.sheriffAuto;
+    let suggest = "";
+    if (a && a.attorney) {
+      const saved = (data.contacts || []).find(c => sameText(c.org, a.attorney) || sameText(c.name, a.attorney));
+      if (!saved) suggest = '<div class="ct-suggest">Plaintiff\u2019s attorney on the sheriff listing: <b>' + esc(a.attorney) + "</b>" + (a.attorneyPhone ? " " + esc(a.attorneyPhone) : "") + ' · <button class="linkish" data-ctnewatty>Save as a contact</button></div>';
+      else if (!(p.contactIds || []).includes(saved.id)) suggest = '<div class="ct-suggest">Plaintiff\u2019s attorney on the sheriff listing is saved as <b>' + esc(saved.name) + '</b> · <button class="linkish" data-ctlink="' + saved.id + '">Link it here</button></div>';
+    }
+    return '<div class="section"><h3>Contacts (' + linked.length + ")</h3>" +
+      linked.map(c => contactCardHtml(c, p)).join("") +
+      '<div class="ct-link-row">' + (others.length ? '<input id="ctPick" list="ctPickList" placeholder="Link a saved contact: name, company or email…" aria-label="Link a saved contact"><datalist id="ctPickList">' +
+        others.map(c => '<option value="' + esc(contactLabel(c)) + '">').join("") + '</datalist><button class="btn small" data-ctlinkpick>Link</button>' : "") +
+      '<button class="btn small" data-ctnew>+ New contact</button></div>' + suggest + "</div>";
+  }
+  function findContact(text) {
+    const t = String(text || "").trim().toLowerCase();
+    if (!t) return null;
+    const all = data.contacts || [];
+    return all.find(c => contactLabel(c).toLowerCase() === t) ||
+      (all.filter(c => [c.name, c.org, c.email, c.phone].join(" ").toLowerCase().includes(t)).length === 1
+        ? all.find(c => [c.name, c.org, c.email, c.phone].join(" ").toLowerCase().includes(t)) : null);
+  }
+  function linkContact(p, id) {
+    return patch(p.id, { linkContact: id }).then(np => { if (np) { reachContactId = id; renderDrawer(); toast("Linked " + (contactById(id) || {}).name); } return np; });
+  }
+
+  // Contact editor: new (optionally linked to a property) or edit.
+  let ctEditing = null; // { id, linkTo }
+  function openContactEditor(c, opts) {
+    opts = opts || {};
+    if (!needMe()) return;
+    ctEditing = { id: c && c.id || null, linkTo: opts.linkTo || null };
+    c = c || opts.prefill || {};
+    $("contactTitle").textContent = ctEditing.id ? "Edit contact" : "New contact";
+    $("contactLead").textContent = ctEditing.linkTo ? "Saved to the shared contact list and linked to " + ((prop(ctEditing.linkTo) || {}).address || "this property") + "."
+      : ctEditing.id ? "Changes show on every property it's linked to." : "Saved to the contact list shared by the county Logs.";
+    $("ctRole").innerHTML = (data.contactRoles || ["Plaintiff", "Servicer", "Attorney", "Asset manager", "Broker", "Other"]).map(r => '<option' + (r === (c.role || "Plaintiff") ? " selected" : "") + ">" + esc(r) + "</option>").join("");
+    ["Name", "Org", "Title", "Email", "Phone", "Notes"].forEach(k => { $("ct" + k).value = c[k.toLowerCase()] || ""; });
+    $("ctErr").textContent = "";
+    $("ctDelete").style.display = ctEditing.id && me && me.reviewer ? "" : "none";
+    showModal("contactModal");
+    setTimeout(() => $("ctName").focus(), 30);
+  }
+  async function saveContact() {
+    const body = { name: $("ctName").value, role: $("ctRole").value, org: $("ctOrg").value, title: $("ctTitle").value, email: $("ctEmail").value.trim(), phone: $("ctPhone").value, notes: $("ctNotes").value };
+    try {
+      const r = ctEditing.id ? await api("PATCH", LOG_API + "/contacts/" + ctEditing.id, body) : await api("POST", LOG_API + "/contacts", body);
+      upsertContact(r.contact);
+      hideModal("contactModal");
+      const p = ctEditing.linkTo && prop(ctEditing.linkTo);
+      if (p) await linkContact(p, r.contact.id); else { renderAll(); renderContactList(); toast("Saved " + r.contact.name); }
+    } catch (e) {
+      if (e.status === 409 && e.body && e.body.contact) {
+        const dup = e.body.contact;
+        upsertContact(dup);
+        $("ctErr").innerHTML = esc(e.message) + (ctEditing.linkTo ? ' — <button class="linkish" id="ctUseDup">link that one</button>' : "");
+        const b = $("ctUseDup");
+        if (b) b.onclick = () => { hideModal("contactModal"); const p = prop(ctEditing.linkTo); if (p) linkContact(p, dup.id); };
+      } else $("ctErr").textContent = e.message;
+    }
+  }
+  function upsertContact(c) {
+    data.contacts = data.contacts || [];
+    const i = data.contacts.findIndex(x => x.id === c.id);
+    if (i === -1) data.contacts.push(c); else data.contacts[i] = c;
+  }
+  function openContactList() {
+    $("ctSearch").value = "";
+    renderContactList();
+    showModal("contactsModal");
+    setTimeout(() => $("ctSearch").focus(), 30);
+  }
+  function renderContactList() {
+    const q = $("ctSearch").value.trim().toLowerCase();
+    const list = (data.contacts || []).filter(c => !q || q.split(/\s+/).every(w => [c.name, c.org, c.title, c.email, c.phone, c.role, c.notes].join(" ").toLowerCase().includes(w)))
+      .sort((a, b) => String(a.org || a.name).localeCompare(String(b.org || b.name)) || String(a.name).localeCompare(String(b.name)));
+    $("ctListBox").innerHTML = list.length ? list.map(c => contactCardHtml(c, null)).join("")
+      : '<div class="empty" style="padding:24px">' + ((data.contacts || []).length ? "No contacts match." : "No contacts yet. Add one here, or from a property on the Sheriff Sale or REO table.") + "</div>";
+  }
   function reachFormHtml(prefix, p) {
     const by = visitBy || (me ? me.user : data.users[0]);
     const methods = data.reachMethods || ["Email", "Call", "Voicemail", "Text", "Letter", "Other"];
@@ -897,7 +1068,11 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       '<div class="row"><span class="seg">' + methods.map(m => '<button class="' + (m === reachMethod ? "on Yes" : "") + '" data-rmethod="' + m + '">' + esc(m) + "</button>").join("") + "</span></div>" +
       '<div class="row"><span class="people-inline">' + data.users.map(u => '<button class="' + (u === by ? "on" : "") + '" data-vby="' + u + '">' + avatar(u) + esc(u) + "</button>").join("") + "</span>" +
       '<input type="date" id="' + prefix + 'Date" value="' + todayYmd() + '" aria-label="Date"></div>' +
-      '<div class="row"><input class="grow" id="' + prefix + 'Who" placeholder="Who: servicer, attorney, asset manager…" aria-label="Who you reached"></div>' +
+      '<div class="row">' + (p && linkedContacts(p).length
+        ? '<select id="' + prefix + 'Contact" aria-label="Contact"><option value="">Someone else…</option>' + linkedContacts(p).map(c =>
+            '<option value="' + c.id + '"' + (c.id === (reachContactId || linkedContacts(p)[0].id) ? " selected" : "") + ">" + esc(c.name + (c.org && c.org !== c.name ? " — " + c.org : "")) + "</option>").join("") + "</select>"
+        : "") +
+      '<input class="grow" id="' + prefix + 'Who" placeholder="' + (p && linkedContacts(p).length ? "or type who" : "Who: servicer, attorney, asset manager…") + '" aria-label="Who you reached"></div>' +
       '<div class="row"><input class="grow" id="' + prefix + 'Note" placeholder="Note: left VM, sent offer, asked for BPO…" aria-label="Note"></div>' +
       '<div class="row"><span class="lbl">Next follow-up</span><input type="date" id="' + prefix + 'Next" value="' + esc((p && p.reachFollowUp) || "") + '" aria-label="Next follow-up">' +
       '<button class="btn small primary" data-addreach="' + prefix + '" style="margin-left:auto">Log reach-out</button></div></div>';
@@ -905,7 +1080,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   function reachPatchFrom(root, prefix) {
     const q = id => root.querySelector("#" + prefix + id);
     return {
-      addReachOut: { method: reachMethod, by: visitBy || (me && me.user), date: q("Date").value, who: q("Who").value, note: q("Note").value },
+      addReachOut: { method: reachMethod, by: visitBy || (me && me.user), date: q("Date").value, note: q("Note").value,
+        contactId: q("Contact") && !q("Who").value.trim() ? q("Contact").value : "", who: q("Who").value },
       reachFollowUp: q("Next").value
     };
   }
@@ -1077,10 +1253,12 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       edit: { kind: def.type, custom: def.id, options: def.options }
     };
   }
-  // The REO / Sheriff table has its own column layout; every other table shares one.
-  const layoutSet = view => view === "reo" ? "reo" : "shared";
-  const layoutFor = view => layoutSet(view) === "reo" ? (data.reoColumns || []) : data.columns;
-  function setLayout(view, cols) { if (layoutSet(view) === "reo") data.reoColumns = cols; else data.columns = cols; }
+  // Sheriff Sale and REO each have their own column layout; every other table shares one.
+  const OWN_LAYOUTS = { sheriff: "sheriffColumns", reo: "reoColumns" };
+  const PLAINTIFF_STAGES = ["sheriff", "reo"];
+  const layoutSet = view => OWN_LAYOUTS[view] ? view : "shared";
+  const layoutFor = view => OWN_LAYOUTS[view] ? (data[OWN_LAYOUTS[view]] || []) : data.columns;
+  function setLayout(view, cols) { if (OWN_LAYOUTS[view]) data[OWN_LAYOUTS[view]] = cols; else data.columns = cols; }
   // The columns shown on a table: its layout, plus the view's extras.
   function visibleColumns(view) {
     const cols = [];
@@ -1156,6 +1334,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     const hay = [p.address, p.timeSensitivity, p.lienType, p.passReason, p.visitDate, p.sheriffSaleDate, p.docket,
       (p.goBack ? (p.goBack.by || []).join(" ") : ""), (p.visits || []).map(v => (v.by || "") + " " + (v.note || "")).join(" "), p.goBack ? FLAG_LABEL[p.goBack.kind === "first" ? "first" : "back"] + " " + (p.goBack.note || "") : "", p.court && p.court.docket, p.court && p.court.defendant]
       .concat(custom, (p.comments || []).map(c => c.text), [p.plaintiff, plaintiffOf(p), p.plaintiffContact],
+        linkedContacts(p).map(c => [c.name, c.org, c.email, c.phone].join(" ")),
         (p.reachOuts || []).map(r => [r.method, r.by, r.who, r.note].join(" "))).join(" ").toLowerCase();
     return q.split(/\s+/).every(w => hay.includes(w));
   }
@@ -1220,7 +1399,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       wrap.innerHTML = '<div class="empty">' + (any ? "Nothing matches the search or filter." :
         isVisit(stage) ? "Nothing flagged for " + esc(stage.slice(6)) + ". Flag a property GO BACK or TO VISIT for them in the Follow-up column." :
         "No properties in " + esc(stageName(stage)) + " yet." + (stage === "log" ? " Use “+ Add property” to log one." : "") +
-        (stage === "reo" ? " Move a sheriff sale or plaintiff-owned property here from its Table column, or add one with “+ Add property”." : "")) + "</div>";
+        (stage === "sheriff" ? " Move a property going to sheriff sale here from its Table column, or add one with “+ Add property”." : "") +
+        (stage === "reo" ? " Move a plaintiff-owned property here from its Table column, or add one with “+ Add property”." : "")) + "</div>";
       renderReoBanner();
       return;
     }
@@ -1247,15 +1427,23 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     }
   }
 
-  // On the REO tab: plaintiff buy backs still sitting in other tables, one click to move.
+  // On the Sheriff Sale tab: properties on the open sheriff sale list still in other
+  // tables. On the REO tab: plaintiff buy backs still in other tables. One click to move.
   function renderReoBanner() {
     const box = $("reoBanner");
-    const list = stage === "reo" ? data.properties.filter(p => isBuyback(p) && p.stage !== "reo" && p.stage !== "pass") : [];
+    box.style.setProperty("--stage-color", stageColor(stage));
+    const onSale = p => !!(p.sheriffAuto && p.sheriffAuto.saleDate && !p.sheriffAuto.outcome);
+    const list = stage === "reo" ? data.properties.filter(p => isBuyback(p) && !["reo", "pass", "uc"].includes(p.stage))
+      : stage === "sheriff" ? data.properties.filter(p => onSale(p) && !["sheriff", "reo", "pass", "uc"].includes(p.stage)) : [];
     box.hidden = !list.length;
     if (!list.length) { box.innerHTML = ""; return; }
-    box.innerHTML = "<b>" + list.length + " plaintiff-owned " + (list.length === 1 ? "property is" : "properties are") + " in other tables</b> (the lender bought it back at the sheriff sale):<ul>" +
+    const what = stage === "reo"
+      ? (list.length === 1 ? "plaintiff-owned property is" : "plaintiff-owned properties are") + " in other tables</b> (the lender bought it back at the sheriff sale)"
+      : (list.length === 1 ? "property on the sheriff sale list is" : "properties on the sheriff sale list are") + " in other tables</b>";
+    box.innerHTML = "<b>" + list.length + " " + what + ":<ul>" +
       list.map(p => "<li>" + esc(p.address) + ' <span class="pill pursue-">' + esc(stageName(p.stage)) + "</span> " +
-        (me ? '<button class="linkish" data-toreo="' + p.id + '">Move to REO / Sheriff</button>' : "") + "</li>").join("") + "</ul>";
+        (stage === "sheriff" ? '<span class="sheriff-note" style="display:inline">' + esc(p.sheriffAuto.saleDate) + "</span> " : "") +
+        (me ? '<button class="linkish" data-tostage="' + stage + '" data-id="' + p.id + '">Move to ' + esc(stageName(stage)) + "</button>" : "") + "</li>").join("") + "</ul>";
   }
 
   function renderAssumptions() {
@@ -1300,7 +1488,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
   // ---------- side panel ----------
   function openDrawer(id) {
-    if (id !== openId) { commentsExpanded = false; visitBy = null; }
+    if (id !== openId) { commentsExpanded = false; visitBy = null; reachContactId = null; }
     openId = id;
     renderDrawer();
     $("drawer").classList.add("show");
@@ -1402,7 +1590,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     }).join("");
 
     const history = (p.history || []).slice().reverse();
-    const showReo = p.stage === "reo" || (p.reachOuts || []).length > 0;
+    const showReo = PLAINTIFF_STAGES.includes(p.stage) || (p.reachOuts || []).length > 0;
 
     d.innerHTML =
       '<div class="drawer-head"><input class="addr-input" data-field="address" value="' + esc(p.address) + '" aria-label="Address">' +
@@ -1420,13 +1608,15 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
         (showReo
           ? '<div class="section"><h3>Plaintiff</h3><div class="grid two">' +
               textField(p, "plaintiff", "Plaintiff (owner now)", { ph: plaintiffOf(p) || "Lender / servicer", hint: !p.plaintiff && plaintiffOf(p) ? "Blank shows the sheriff sale / court plaintiff: " + esc(plaintiffOf(p)) : "" }) +
+              (p.stage === "sheriff" && !ownedDate(p) ? "" :
               '<div class="field"><label for="f_plaintiffOwnedDate">Plaintiff owned since</label><input type="date" id="f_plaintiffOwnedDate" data-field="plaintiffOwnedDate" value="' + esc(p.plaintiffOwnedDate || "") + '">' +
-                (!p.plaintiffOwnedDate && ownedDate(p) ? '<div class="hint">Buy back on ' + esc(ymd(ownedDate(p))) + " per the sheriff sale outcome</div>" : "") + "</div>" +
-              textField(p, "plaintiffContact", "Plaintiff contact info", { area: true, wide: true,
+                (!p.plaintiffOwnedDate && ownedDate(p) ? '<div class="hint">Buy back on ' + esc(ymd(ownedDate(p))) + " per the sheriff sale outcome</div>" : "") + "</div>") +
+              textField(p, "plaintiffContact", "Contact notes", { area: true, wide: true,
                 hint: p.sheriffAuto && p.sheriffAuto.attorney ? "Plaintiff\u2019s attorney on the sheriff listing: " + esc(p.sheriffAuto.attorney) + (p.sheriffAuto.attorneyPhone ? " · " + esc(p.sheriffAuto.attorneyPhone) : "") : "" }) +
               '<div class="field"><label for="f_reachFollowUp">Next follow-up</label><input type="date" id="f_reachFollowUp" data-field="reachFollowUp" value="' + esc(p.reachFollowUp || "") + '"></div>' +
               numField(p, "upsetPrice", "Upset at the sale") +
             "</div></div>" +
+            propertyContactsHtml(p) +
             '<div class="section"><h3>Reach-out log (' + (p.reachOuts || []).length + ")</h3>" + reachListHtml(p) + reachFormHtml("dr", p) + "</div>"
           : "") +
         (showReo && !(p.visits || []).length && !p.goBack ? "" :
@@ -1716,10 +1906,10 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   let colSet = "shared";
   function openColumns() {
     colSet = layoutSet(stage);
-    $("columnsTitle").textContent = colSet === "reo" ? "Columns — REO / Sheriff table" : "Columns";
-    $("columnsLead").textContent = colSet === "reo"
-      ? "The REO / Sheriff table has its own layout, separate from the other tables. Untick to hide a column; rename, reorder, or add your own. Hiding a built-in column keeps its data."
-      : "One layout for every table except REO / Sheriff, for everyone. Untick to hide a column; rename, reorder, or add your own. Hiding a built-in column keeps its data.";
+    $("columnsTitle").textContent = colSet !== "shared" ? "Columns — " + stageName(colSet) + " table" : "Columns";
+    $("columnsLead").textContent = colSet !== "shared"
+      ? "The " + stageName(colSet) + " table has its own layout, separate from the other tables. Untick to hide a column; rename, reorder, or add your own. Hiding a built-in column keeps its data."
+      : "One layout for every table except Sheriff Sale and REO, for everyone. Untick to hide a column; rename, reorder, or add your own. Hiding a built-in column keeps its data.";
     colDraft = layoutFor(stage).map(c => ({ ...c, options: c.options ? c.options.slice() : undefined }));
     $("colErr").textContent = "";
     $("ncName").value = ""; $("ncOpts").value = ""; $("ncType").value = "text"; $("ncOptsWrap").style.display = "none";
@@ -1780,8 +1970,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     $("colSave").addEventListener("click", async () => {
       if (colDraft.some(c => c.custom && !String(c.name || "").trim())) { $("colErr").textContent = "Every column needs a name"; return; }
       try {
-        const r = await api("PUT", LOG_API + "/columns", { columns: colDraft, set: colSet === "reo" ? "reo" : undefined });
-        setLayout(colSet === "reo" ? "reo" : "log", r.columns);
+        const r = await api("PUT", LOG_API + "/columns", { columns: colDraft, set: colSet !== "shared" ? colSet : undefined });
+        setLayout(colSet !== "shared" ? colSet : "log", r.columns);
         hideModal("columnsModal");
         renderAll();
         toast("Columns saved for everyone");
@@ -1867,7 +2057,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     const old = layoutFor(view);
     setLayout(view, cols);
     renderTable();
-    try { const r = await api("PUT", LOG_API + "/columns", { columns: cols, set: layoutSet(view) === "reo" ? "reo" : undefined }); setLayout(view, r.columns); }
+    try { const r = await api("PUT", LOG_API + "/columns", { columns: cols, set: layoutSet(view) !== "shared" ? layoutSet(view) : undefined }); setLayout(view, r.columns); }
     catch (e) { setLayout(view, old); renderTable(); toast(e.message, true); }
   }
 
@@ -2295,8 +2485,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
     document.addEventListener("click", e => {
       if (e.target.closest("#whoOpen")) openWho();
-      const toReo = e.target.closest("[data-toreo]");
-      if (toReo) { const p = prop(toReo.dataset.toreo); if (p) setStage(p, "reo"); }
+      const toStage = e.target.closest("[data-tostage]");
+      if (toStage) { const p = prop(toStage.dataset.id); if (p) setStage(p, toStage.dataset.tostage); }
       const close = e.target.closest("[data-close]");
       if (close) hideModal(close.dataset.close);
       if (e.target.closest("#asEdit")) { editingAssumptions = true; renderAssumptions(); }
@@ -2329,6 +2519,54 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     $("importBtn").addEventListener("click", () => { $("importFile").value = ""; $("importResult").textContent = ""; $("importErr").textContent = ""; showModal("importModal"); });
     $("importGo").addEventListener("click", runImport);
     $("columnsBtn").addEventListener("click", openColumns);
+    $("contactsBtn").addEventListener("click", openContactList);
+    $("ctNewBtn").addEventListener("click", () => openContactEditor(null));
+    $("ctSearch").addEventListener("input", () => renderContactList());
+    $("ctSave").addEventListener("click", saveContact);
+    $("contactModal").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); saveContact(); } });
+    $("ctDelete").addEventListener("click", async () => {
+      const c = contactById(ctEditing && ctEditing.id);
+      if (!c || !confirm("Delete " + c.name + " from the contact list? It's unlinked from every property; logged reach-outs keep the name.")) return;
+      try {
+        await api("DELETE", LOG_API + "/contacts/" + c.id);
+        data.contacts = data.contacts.filter(x => x.id !== c.id);
+        data.properties.forEach(p => { if (p.contactIds) p.contactIds = p.contactIds.filter(x => x !== c.id); });
+        hideModal("contactModal"); renderAll(); renderContactList(); toast("Deleted " + c.name);
+      } catch (e) { $("ctErr").textContent = e.message; }
+    });
+    // Contact buttons in the Sheriff Sale / REO panel and on the contact list.
+    document.addEventListener("click", e => {
+      const t = e.target;
+      const ed = t.closest("[data-ctedit]");
+      if (ed) { openContactEditor(contactById(ed.dataset.ctedit)); return; }
+      const op = t.closest("[data-ctopen]");
+      if (op) { const p = prop(op.dataset.ctopen); hideModal("contactsModal"); if (p) { stage = p.stage; rememberStage(); renderAll(); openDrawer(p.id); } return; }
+      if (!$("drawer").contains(t)) return;
+      const p = prop(openId); if (!p) return;
+      const rc = t.closest("[data-ctreach]");
+      if (rc) {
+        // The mail / phone app opens as usual; the reach-out form gets ready to log it.
+        reachMethod = rc.dataset.ctreach; reachContactId = rc.dataset.ct;
+        setTimeout(() => { renderDrawer(); const n = $("drNote"); if (n) { n.scrollIntoView({ block: "center" }); n.focus(); } }, 0);
+        toast(reachMethod === "Email" ? "Email opened. Log it below once it's sent" : "Log the call below when you're done");
+        return;
+      }
+      const ul = t.closest("[data-ctunlink]");
+      if (ul) { const c = contactById(ul.dataset.ctunlink); if (confirm("Unlink " + (c ? c.name : "this contact") + " from this property? They stay on the contact list.")) patch(p.id, { unlinkContact: ul.dataset.ctunlink }).then(np => { if (np) renderDrawer(); }); return; }
+      const lk = t.closest("[data-ctlink]");
+      if (lk) { linkContact(p, lk.dataset.ctlink); return; }
+      if (t.closest("[data-ctlinkpick]")) {
+        const c = findContact($("ctPick").value);
+        if (!c) { toast("Pick a contact from the list, or add a new one", true); return; }
+        linkContact(p, c.id); return;
+      }
+      if (t.closest("[data-ctnew]")) { openContactEditor(null, { linkTo: p.id, prefill: { role: "Plaintiff", org: plaintiffOf(p) } }); return; }
+      if (t.closest("[data-ctnewatty]")) {
+        const a = p.sheriffAuto || {};
+        openContactEditor(null, { linkTo: p.id, prefill: { role: "Attorney", org: a.attorney, name: a.attorney, phone: a.attorneyPhone, notes: "Plaintiff's attorney for " + (plaintiffOf(p) || "the plaintiff") } });
+      }
+    });
+    $("drawer").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "ctPick") { e.preventDefault(); const b = $("drawer").querySelector("[data-ctlinkpick]"); if (b) b.click(); } });
     wireDrag();
     // "Open card" reuses an open Camden Pipeline tab (camden-nav.js). Ctrl/Shift/middle
     // click still opens a new tab as usual.

@@ -25,8 +25,12 @@ const {
   CamdenLogStore, STAGES: CAMDEN_LOG_STAGES, STAGE_NAMES: CAMDEN_LOG_STAGE_NAMES,
   blankProperty, applyPatch, addHistory: addCamdenLogHistory, cleanPct, cleanNumber, normalizeColumns,
   streetKey: camdenStreetKey, buildCaseMatcher, courtSummary, newId: camdenLogId, nextBottomRank,
-  buildSheriffMatcher, syncSheriffListing, SIGNOFF_STAGES, signOffGate, REACH_METHODS
+  buildSheriffMatcher, syncSheriffListing, SIGNOFF_STAGES, signOffGate, REACH_METHODS,
+  CONTACT_ROLES, cleanContact, JsonStore, STAGE_LAYOUTS
 } = require('./scrapers/camden-log');
+// Every custom column a property's values can belong to: the shared layout plus
+// each table that has its own (Sheriff Sale, REO).
+const allLogColumns = data => Object.values(STAGE_LAYOUTS).reduce((all, l) => all.concat(data[l.key] || []), data.columns || []);
 const { importWorkbook: importCamdenWorkbook } = require('./scrapers/camden-log-import');
 const sheriffOutcomes = require('./scrapers/sheriff-outcomes');
 // NOTE: nj-courts-status.js Puppeteer scraper removed - NJ Courts blocks datacenter IPs with CAPTCHA
@@ -104,6 +108,9 @@ const PIPELINE_COUNTIES = {
 };
 const CAMDEN = PIPELINE_COUNTIES.camden;
 for (const c of Object.values(PIPELINE_COUNTIES)) if (c.hasLog) c.logStore = new CamdenLogStore(c.logFile);
+// Contacts (plaintiffs, servicers, attorneys): one list shared by every county Log.
+const logContacts = new JsonStore(path.join(CONFIG.outputDir, 'log-contacts.json'), () => ({ contacts: {} }));
+async function contactsById() { return (await logContacts.read()).contacts || {}; }
 // Route prefix matching every pipeline county; handlers read it with countyOf(req).
 const COUNTY_API = '/api/:county(camden|burlington)';
 function countyOf(req) {
@@ -2444,6 +2451,66 @@ async function runCamdenCardCleanup(county) {
   console.log(`${county.label} Log: cleaned PURSUE / PASS / TRACK / DOCS PULLED tags on ${changed} linked cards`);
 }
 
+// ---- Contacts ----
+// Anyone on the team adds and edits; reviewers delete. A contact with the same
+// email, or the same name at the same company, is a duplicate.
+function sameContact(a, b) {
+  const lc = s => String(s || '').trim().toLowerCase();
+  return (a.email && lc(a.email) === lc(b.email)) || (lc(a.name) === lc(b.name) && lc(a.org) === lc(b.org));
+}
+app.post(COUNTY_API + '/log/contacts', requireTracker, async (req, res) => {
+  try {
+    const { contact, error } = cleanContact(req.body || {});
+    if (error) return res.status(400).json({ error });
+    const now = new Date().toISOString();
+    Object.assign(contact, { id: camdenLogId(), createdBy: req.tracker.user, createdAt: now, updatedBy: req.tracker.user, updatedAt: now });
+    const dup = await logContacts.update(data => {
+      const d = Object.values(data.contacts).find(x => sameContact(x, contact));
+      if (d && !req.body.allowDuplicate) return d;
+      data.contacts[contact.id] = contact;
+      return null;
+    });
+    if (dup) return res.status(409).json({ error: `${dup.name} is already a contact`, contact: dup });
+    res.json({ contact });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+app.patch(COUNTY_API + '/log/contacts/:id', requireTracker, async (req, res) => {
+  try {
+    const result = await logContacts.update(data => {
+      const c = data.contacts[req.params.id];
+      if (!c) return { status: 404, error: 'That contact was deleted' };
+      const { contact, error } = cleanContact(req.body || {}, c);
+      if (error) return { status: 400, error };
+      Object.assign(contact, { updatedBy: req.tracker.user, updatedAt: new Date().toISOString() });
+      data.contacts[c.id] = contact;
+      return { contact };
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    res.json({ contact: result.contact });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+// Deleting a contact unlinks it from every county's properties; reach-outs keep the name.
+app.delete(COUNTY_API + '/log/contacts/:id', requireTracker, requireReviewer, async (req, res) => {
+  try {
+    const id = req.params.id;
+    await logContacts.update(data => { delete data.contacts[id]; });
+    for (const c of Object.values(PIPELINE_COUNTIES)) {
+      if (!c.logStore) continue;
+      const used = Object.values((await c.logStore.read()).properties).some(p => (p.contactIds || []).includes(id));
+      if (used) await c.logStore.update(data => {
+        for (const p of Object.values(data.properties)) if ((p.contactIds || []).includes(id)) p.contactIds = p.contactIds.filter(x => x !== id);
+      });
+    }
+    res.json({ success: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.post(COUNTY_API + '/log/identify', (req, res) => {
   const who = trackerIdentity(req.body?.user, req.body?.pin);
   if (who.error) return res.status(who.status).json({ error: who.error });
@@ -2467,7 +2534,10 @@ app.get(COUNTY_API + '/log', async (req, res) => {
       pinUsers: Object.keys(TRACKER_PINS),
       columns: data.columns,
       reoColumns: data.reoColumns,
+      sheriffColumns: data.sheriffColumns,
       reachMethods: REACH_METHODS,
+      contacts: Object.values(await contactsById()),
+      contactRoles: CONTACT_ROLES,
       stages: CAMDEN_LOG_STAGES.map(id => ({ id, name: CAMDEN_LOG_STAGE_NAMES[id] })),
       properties: Object.values(data.properties).map(p => withCourt(p, match))
     });
@@ -2484,7 +2554,7 @@ app.post(COUNTY_API + '/log/properties', requireTracker, async (req, res) => {
     const p = blankProperty({ loggedBy: req.tracker.user, loggedAt: now });
     const { stage: _stage, pursue: _pursue, comment: _comment, allowDuplicate: _dup, ...fields } = body;
     const ctxData = await county.logStore.read();
-    const err = applyPatch(p, fields, req.tracker.user, { users: TRACKER_USERS, columns: ctxData.columns.concat(ctxData.reoColumns), signers: TRACKER_SIGNERS });
+    const err = applyPatch(p, fields, req.tracker.user, { users: TRACKER_USERS, columns: allLogColumns(ctxData), signers: TRACKER_SIGNERS, contacts: await contactsById() });
     if (err) return res.status(400).json({ error: err });
     if (!p.address) return res.status(400).json({ error: 'Address is required' });
     if (CAMDEN_LOG_STAGES.includes(body.stage)) {
@@ -2518,11 +2588,12 @@ app.post(COUNTY_API + '/log/properties', requireTracker, async (req, res) => {
 app.patch(COUNTY_API + '/log/properties/:id', requireTracker, async (req, res) => {
   const county = countyOf(req);
   try {
+    const contacts = await contactsById();
     const result = await county.logStore.update(data => {
       const p = data.properties[req.params.id];
       if (!p) return { status: 404, error: 'That property is no longer in the log' };
       const prevStage = p.stage;
-      const err = applyPatch(p, req.body || {}, req.tracker.user, { users: TRACKER_USERS, columns: data.columns.concat(data.reoColumns), signers: TRACKER_SIGNERS, reviewer: req.tracker.reviewer });
+      const err = applyPatch(p, req.body || {}, req.tracker.user, { users: TRACKER_USERS, columns: allLogColumns(data), signers: TRACKER_SIGNERS, reviewer: req.tracker.reviewer, contacts });
       if (err) return { status: 400, error: err };
       return { property: p, prevStage };
     });
@@ -2663,13 +2734,14 @@ app.put(COUNTY_API + '/log/columns', requireTracker, requireReviewer, async (req
   const county = countyOf(req);
   try {
     if (!Array.isArray(req.body?.columns)) return res.status(400).json({ error: 'No columns sent' });
-    // set: 'reo' saves the REO / Sheriff table's own layout.
-    const key = req.body.set === 'reo' ? 'reoColumns' : 'columns';
+    // set: 'reo' or 'sheriff' saves that table's own layout; otherwise the shared one.
+    const set = STAGE_LAYOUTS[req.body.set] ? req.body.set : null;
+    const key = set ? STAGE_LAYOUTS[set].key : 'columns';
     const columns = await county.logStore.update(data => {
-      data[key] = normalizeColumns(req.body.columns, req.body.set === 'reo' ? 'reo' : undefined);
+      data[key] = normalizeColumns(req.body.columns, set || undefined);
       return data[key];
     });
-    res.json({ columns, set: req.body.set === 'reo' ? 'reo' : 'shared' });
+    res.json({ columns, set: set || 'shared' });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

@@ -3171,6 +3171,7 @@
                     <td>${escHtml(h.date)}</td><td>${escHtml(h.status)}</td>
                     <td>${h.amount && h.amount !== '$0.00' ? escHtml(h.amount) : ''}</td><td>${escHtml(h.name)}</td></tr>`).join('');
             const checked = r.detailFetchedAt ? new Date(r.detailFetchedAt).toLocaleDateString() : '';
+            document.getElementById('sheriffPanelBody').removeAttribute('data-county');
             document.getElementById('sheriffPanelBody').innerHTML = `
                 <div class="sp-head">
                     <span class="sheriff-flag out-${escHtml(o.tone || 'muted')}"><span class="sheriff-dot"></span>${escHtml(o.label || 'Off sale list')}${o.date ? `<span class="sheriff-flag-date">${escHtml(o.date)}</span>` : ''}</span>
@@ -3199,6 +3200,53 @@
             panel.querySelector('.sp-close').focus();
         }
 
+        // ---- On Sheriff Sale (still on the open list): same side panel, from the listing ----
+        const openSaleRecords = new Map(); // county|sheriff # -> listing
+        function openSaleBadge(sale) {
+            const title = ['Sheriff sale scheduled' + (sale.salesDate ? ' for ' + sale.salesDate : ''), sale.status, sale.sheriffNumber && 'Sheriff # ' + sale.sheriffNumber].filter(Boolean).join(' · ');
+            const inner = `<span class="sheriff-dot"></span>On Sheriff Sale${sale.salesDate ? `<span class="sheriff-flag-date">${escHtml(sale.salesDate)}</span>` : ''}`;
+            if (!sale.sheriffNumber) return `<span class="sheriff-flag" title="${escHtml(title)}">${inner}</span>`;
+            return `<button type="button" class="sheriff-flag" title="${escHtml(title)} · click for the details"
+                data-sale="${escHtml(sale.county + '|' + sale.sheriffNumber)}" onclick="event.stopPropagation(); openOpenSalePanel(this.dataset.sale)">${inner}</button>`;
+        }
+        function openOpenSalePanel(key) {
+            const r = openSaleRecords.get(key);
+            if (!r) return;
+            const fact = (label, value) => value ? `<div class="sp-fact"><span>${label}</span><b>${escHtml(value)}</b></div>` : '';
+            const money = v => v ? '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : '';
+            const phone = r.attorneyPhone ? `<div class="sp-fact"><span>Attorney phone</span><b><a href="tel:${escHtml(r.attorneyPhone.replace(/[^\d+]/g, ''))}">${escHtml(r.attorneyPhone)}</a></b></div>` : '';
+            const hist = r.statusHistory || [];
+            const rows = hist.map((h, i) => `<tr${i === hist.length - 1 ? ' class="sp-current"' : ''}><td>${escHtml(h.date)}</td><td>${escHtml(h.status)}</td></tr>`).join('');
+            const body = document.getElementById('sheriffPanelBody');
+            body.setAttribute('data-county', r.county);   // CivilView link opens the right county
+            body.innerHTML = `
+                <div class="sp-head">
+                    <span class="sheriff-flag"><span class="sheriff-dot"></span>On Sheriff Sale${r.salesDate ? `<span class="sheriff-flag-date">${escHtml(r.salesDate)}</span>` : ''}</span>
+                    <h3 id="sheriffPanelTitle">${escHtml(r.address || 'Sheriff sale')}</h3>
+                </div>
+                <p class="sp-advice">On the open sheriff sale list. If the lender buys it back at the sale it turns into Plaintiff Owned.</p>
+                <div class="sp-facts">
+                    ${fact('Sale date', r.salesDate)}
+                    ${fact('Status', r.status)}
+                    ${fact('Upset', money(r.upset))}
+                    ${fact('Plaintiff', r.plaintiff)}
+                    ${fact('Plaintiff\u2019s attorney', r.attorney)}
+                    ${phone}
+                    ${fact('Defendant', r.defendant)}
+                    ${fact('Sheriff #', r.sheriffNumber)}
+                    ${fact('Court case', r.courtCase)}
+                    ${fact('Parcel', r.parcelNumber)}
+                    ${fact('Description', r.description)}
+                </div>
+                <h4>Status history</h4>
+                ${rows ? `<div class="sp-table-wrap"><table class="sp-table"><thead><tr><th>Date</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`
+                  : '<p class="sp-note">No history on the listing yet.</p>'}
+                ${r.detailUrl ? `<p class="sp-note"><a href="${escHtml(r.detailUrl)}" target="_blank" rel="noopener">Open on CivilView ↗</a></p>` : ''}`;
+            const panel = document.getElementById('sheriffPanel');
+            panel.hidden = false;
+            panel.querySelector('.sp-close').focus();
+        }
+
         function closeSheriffPanel() {
             document.getElementById('sheriffPanel').hidden = true;
         }
@@ -3221,7 +3269,16 @@
                         });
                         const data = await r.json();
                         for (const p of data.properties || []) {
-                            const sale = { salesDate: p.salesDate || '', status: p.status || '', sheriffNumber: p.sheriffNumber || '' };
+                            // The whole listing, so the card's On Sheriff Sale tag can open it in the side panel.
+                            const sale = {
+                                county: k, salesDate: p.salesDate || '', status: p.status || '', sheriffNumber: p.sheriffNumber || '',
+                                courtCase: p.courtCase || '', plaintiff: p.plaintiff || '', defendant: p.defendant || '',
+                                address: [p.address, p.city || p.township].filter(Boolean).join(', '), zipCode: p.zipCode || '',
+                                upset: p.debtAmount || null, attorney: p.attorney || '', attorneyPhone: p.attorneyPhone || '',
+                                parcelNumber: p.parcelNumber || '', description: p.description || '',
+                                statusHistory: p.statusHistory || [], detailUrl: p.detailUrl || ''
+                            };
+                            if (sale.sheriffNumber) openSaleRecords.set(k + '|' + sale.sheriffNumber, sale);
                             for (const key of getStreetTownMatchKeys(p.address, p.city || p.township)) set.set(k + '|' + key, sale);
                             const docket = sheriffDocketKey(p.courtCase);
                             if (docket) set.set(k + '|' + docket, sale);
@@ -3716,7 +3773,7 @@
                             <div class="property-address${hasAddr ? ' copyable' : ''}"${copyAttrs}>${address}</div>
                             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
                                 ${wippUrl ? `<a href="${wippUrl}" target="_blank" rel="noopener" class="wipp-link" title="Open the WIPP tax lookup for ${town}">WIPP</a>` : ''}
-                                ${onSheriffSale ? `<span class="sheriff-flag" title="${escHtml(['Sheriff sale scheduled' + (onSheriffSale.salesDate ? ' for ' + onSheriffSale.salesDate : ''), onSheriffSale.status, onSheriffSale.sheriffNumber && 'Sheriff # ' + onSheriffSale.sheriffNumber].filter(Boolean).join(' · '))}"><span class="sheriff-dot"></span>On Sheriff Sale${onSheriffSale.salesDate ? `<span class="sheriff-flag-date">${escHtml(onSheriffSale.salesDate)}</span>` : ''}</span>` : ''}
+                                ${onSheriffSale ? openSaleBadge(onSheriffSale) : ''}
                                 ${sheriffOutcome ? sheriffOutcomeBadge(sheriffOutcome) : ''}
                                 ${(() => { const info = defendantRecord(c); return info ? repeatDefendantBadge(info) : ''; })()}
                                 ${isRepeatAddress ? `<span class="repeat-flag" title="This address appears in ${repeatCount} cases"><span class="repeat-dot"></span>Repeat x${repeatCount}</span>` : ''}
@@ -3993,7 +4050,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         }
         // The tags a card shows: its own tags plus the grey ones from the Camden Log
         // (c.log comes with the card data). Used by the Tag filter.
-        const LOG_TAG_FOR_STAGE = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK', reo: 'REO' };
+        const LOG_TAG_FOR_STAGE = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK', sheriff: 'SHERIFF SALE', reo: 'REO' };
         // A card's Log entry, from the live log index (re-read every 10s and when the
         // log saves), the same source as the card's pills. c.log is only as fresh as the
         // last full data load, so it's used just until the index exists.
@@ -4333,7 +4390,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         // tagged TRACK shows on Camden Track.
         // The log's Pursue / Under Contract / Pass shows as a locked pill (no ✕); clicking
         // it opens the property in the Camden Log, which is the only place to change it.
-        const LOG_STATUS_PILL = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK', reo: 'REO' };
+        const LOG_STATUS_PILL = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK', sheriff: 'SHERIFF SALE', reo: 'REO' };
         function logStatusPillHtml(instrumentNumber) {
             const hit = logIndex && logIndex[instrumentNumber];
             if (!hit) return '';

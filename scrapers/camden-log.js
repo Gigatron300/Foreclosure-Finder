@@ -10,12 +10,13 @@
 const fs = require('fs').promises;
 const crypto = require('crypto');
 
-// reo: sheriff sale / plaintiff-owned (bank-owned) properties. Its own column
-// layout (REO_BUILTIN_COLUMNS) and a reach-out log in place of visits.
-const STAGES = ['log', 'review', 'pursue', 'track', 'reo', 'uc', 'pass'];
+// sheriff: going to (or on) sheriff sale. reo: plaintiff-owned (bank-owned) after
+// the sale. Each has its own column layout (STAGE_LAYOUTS) and a reach-out log
+// in place of visits.
+const STAGES = ['log', 'review', 'pursue', 'track', 'sheriff', 'reo', 'uc', 'pass'];
 const STAGE_NAMES = {
-  log: 'Log', review: 'To Review', pursue: 'Pursue',
-  track: 'Continue to Track', reo: 'REO / Sheriff', uc: 'Under Contract', pass: 'Pass'
+  log: 'Log', review: 'To Review', pursue: 'Pursue', track: 'Continue to Track',
+  sheriff: 'Sheriff Sale', reo: 'REO', uc: 'Under Contract', pass: 'Pass'
 };
 const PURSUE_VALUES = ['', 'Yes', 'Maybe', 'No'];
 
@@ -42,15 +43,25 @@ const BUILTIN_COLUMNS = [
   ['acq', false], ['stage', false], ['lien', false], ['court', false],
   ['logged', false], ['signoff', false], ['comments', false]
 ];
-// The REO / Sheriff table's own layout: plaintiff, upset at the sale, when the
-// plaintiff took it, the plaintiff's contact info and the reach-out log.
+// The REO table's own layout: plaintiff, upset at the sale, when the plaintiff
+// took it, the plaintiff's contact info and the reach-out log.
 const REO_BUILTIN_COLUMNS = [
   ['address', false], ['owned', false], ['plaintiff', false], ['upset', false], ['reach', false], ['followup', false],
   ['contact', false], ['sheriff', false], ['latest', false], ['zest', false], ['offer', true], ['stage', false],
   ['court', false], ['logged', false], ['comments', false]
 ];
+// The Sheriff Sale table's own layout: the sale, the numbers, and the plaintiff side.
+const SHERIFF_BUILTIN_COLUMNS = [
+  ['address', false], ['sheriff', false], ['upset', false], ['plaintiff', false], ['debt', false], ['zest', false],
+  ['margin', false], ['contact', false], ['reach', false], ['followup', false], ['latest', false], ['time', true],
+  ['offer', true], ['owned', true], ['stage', false], ['court', false], ['logged', false], ['comments', false]
+];
 const BUILTIN_IDS = new Set(BUILTIN_COLUMNS.map(([id]) => id));
-const REO_BUILTIN_IDS = new Set(REO_BUILTIN_COLUMNS.map(([id]) => id));
+// Tables with their own column layout, and the data key each is stored under.
+const STAGE_LAYOUTS = {
+  reo: { key: 'reoColumns', builtins: REO_BUILTIN_COLUMNS, ids: new Set(REO_BUILTIN_COLUMNS.map(([id]) => id)) },
+  sheriff: { key: 'sheriffColumns', builtins: SHERIFF_BUILTIN_COLUMNS, ids: new Set(SHERIFF_BUILTIN_COLUMNS.map(([id]) => id)) }
+};
 const CUSTOM_TYPES = ['text', 'number', 'money', 'date', 'dropdown', 'person', 'checkbox', 'link'];
 const MAX_CUSTOM_COLUMNS = 40;
 
@@ -79,10 +90,11 @@ function cleanColumnDef(c, builtinIds = BUILTIN_IDS) {
 }
 
 // Stored layout plus any built-in column added since it was saved, address first.
-// set 'reo' is the REO / Sheriff table's layout; anything else is the shared one.
+// set: a STAGE_LAYOUTS table ('reo', 'sheriff'); anything else is the shared layout.
 function normalizeColumns(list, set) {
-  const builtins = set === 'reo' ? REO_BUILTIN_COLUMNS : BUILTIN_COLUMNS;
-  const builtinIds = set === 'reo' ? REO_BUILTIN_IDS : BUILTIN_IDS;
+  const own = STAGE_LAYOUTS[set];
+  const builtins = own ? own.builtins : BUILTIN_COLUMNS;
+  const builtinIds = own ? own.ids : BUILTIN_IDS;
   const out = [];
   const have = new Set();
   let customCount = 0;
@@ -320,6 +332,51 @@ function cityWords(address) {
   return new Set(parts.split(/[^A-Z]+/).filter(w => w.length > 2 && !['TWP', 'TOWNSHIP', 'BOROUGH', 'CITY'].includes(w)));
 }
 
+// ---- Contacts --------------------------------------------------------------
+// One list shared by every county Log: plaintiffs, servicers and their attorneys
+// work across counties. Properties link to them by id (p.contactIds).
+const CONTACT_ROLES = ['Plaintiff', 'Servicer', 'Attorney', 'Asset manager', 'Broker', 'Other'];
+const CONTACT_FIELDS = { name: 120, org: 160, title: 120, email: 200, phone: 60, notes: 3000 };
+
+function cleanContact(input, existing) {
+  const c = existing ? { ...existing } : {};
+  for (const [f, max] of Object.entries(CONTACT_FIELDS)) if (f in (input || {})) c[f] = cleanText(input[f], max);
+  if ('role' in (input || {})) c.role = CONTACT_ROLES.includes(input.role) ? input.role : 'Other';
+  if (!c.role) c.role = 'Other';
+  if (!c.name && c.org) c.name = c.org;   // a firm with no person yet goes by the firm
+  if (!c.name) return { error: 'Give the contact a name (or a company)' };
+  if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) return { error: 'That email doesn\'t look right' };
+  return { contact: c };
+}
+
+class JsonStore {
+  constructor(file, empty) {
+    this.file = file;
+    this.empty = empty;
+    this.writing = Promise.resolve();
+  }
+  async read() {
+    try {
+      return { ...this.empty(), ...JSON.parse(await fs.readFile(this.file, 'utf8')) };
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e; // never replace an unreadable file with an empty one
+      return this.empty();
+    }
+  }
+  update(mutate) {
+    const run = this.writing.then(async () => {
+      const data = await this.read();
+      const result = await mutate(data);
+      const tmp = this.file + '.tmp';
+      await fs.writeFile(tmp, JSON.stringify(data));
+      await fs.rename(tmp, this.file);
+      return result;
+    });
+    this.writing = run.catch(() => {});
+    return run;
+  }
+}
+
 class CamdenLogStore {
   constructor(file) {
     this.file = file;
@@ -337,7 +394,7 @@ class CamdenLogStore {
     data.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
     data.properties = data.properties || {};
     data.columns = normalizeColumns(data.columns);
-    data.reoColumns = normalizeColumns(data.reoColumns, 'reo');
+    for (const [set, l] of Object.entries(STAGE_LAYOUTS)) data[l.key] = normalizeColumns(data[l.key], set);
     for (const p of Object.values(data.properties)) { migrateVisits(p); migrateGoBack(p); migrateAssignments(p); }
     return data;
   }
@@ -458,7 +515,10 @@ function applyPatch(p, patch, by, ctx = {}) {
     if (!users.includes(who)) return 'Pick who reached out';
     const date = r.date ? String(r.date) : todayISO();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return 'Reach-out date must be a date';
-    const entry = { id: newId(), date, method, by: who, who: cleanText(r.who, 200), note: cleanText(r.note, 3000), loggedBy: by, at: new Date().toISOString() };
+    // contactId: the saved contact it was with (ctx.contacts), so it shows on their page too.
+    const contactId = r.contactId && ctx.contacts && ctx.contacts[r.contactId] ? String(r.contactId) : null;
+    const whoText = cleanText(r.who, 200) || (contactId ? ctx.contacts[contactId].name : '');
+    const entry = { id: newId(), date, method, by: who, who: whoText, contactId, note: cleanText(r.note, 3000), loggedBy: by, at: new Date().toISOString() };
     p.reachOuts.push(entry);
     const [y, mo, d] = date.split('-');
     addHistory(p, by, `${method} logged: ${who} on ${Number(mo)}/${Number(d)}/${y}${entry.who ? ` to ${entry.who}` : ''}`);
@@ -471,6 +531,27 @@ function applyPatch(p, patch, by, ctx = {}) {
       p.reachOuts = p.reachOuts.filter(x => x !== r);
       addHistory(p, by, `Removed ${r.method} on ${r.date}`);
       changed.push('reachOuts');
+    }
+  }
+  // Saved contacts (plaintiff, servicer, attorney) linked to this property.
+  p.contactIds = Array.isArray(p.contactIds) ? p.contactIds : [];
+  if (patch.linkContact) {
+    const id = String(patch.linkContact);
+    const c = ctx.contacts && ctx.contacts[id];
+    if (!c) return 'That contact was deleted';
+    if (!p.contactIds.includes(id)) {
+      p.contactIds.push(id);
+      addHistory(p, by, `Linked contact ${c.name}${c.org ? ` (${c.org})` : ''}`);
+      changed.push('contactIds');
+    }
+  }
+  if (patch.unlinkContact) {
+    const id = String(patch.unlinkContact);
+    if (p.contactIds.includes(id)) {
+      p.contactIds = p.contactIds.filter(x => x !== id);
+      const c = ctx.contacts && ctx.contacts[id];
+      addHistory(p, by, `Unlinked contact ${c ? c.name : ''}`.trim());
+      changed.push('contactIds');
     }
   }
   for (const field of DATE_FIELDS) {
@@ -696,7 +777,7 @@ function syncSheriffListing(p, found) {
     outcome: l.outcome || '',
     outcomeLabel: l.outcomeLabel || '',
     outcomeDate: l.outcomeDate || '',
-    // For the REO / Sheriff table: who the plaintiff is and their attorney.
+    // For the Sheriff Sale / REO tables: who the plaintiff is and their attorney.
     plaintiff: String(l.plaintiff || '').trim(),
     attorney: String(l.attorney || '').trim(),
     attorneyPhone: String(l.attorneyPhone || '').trim()
@@ -730,7 +811,7 @@ function syncSheriffListing(p, found) {
 module.exports = {
   buildSheriffMatcher, syncSheriffListing, docketKey, cleanListingStreet, migrateVisits,
   SIGNOFF_STAGES, signOffGate, migrateGoBack, goBackFromText, nextBottomRank,
-  STAGES, STAGE_NAMES, PURSUE_VALUES, REACH_METHODS, DEFAULT_SETTINGS, CUSTOM_TYPES, MAX_CUSTOM_COLUMNS, normalizeColumns,
+  STAGES, STAGE_NAMES, STAGE_LAYOUTS, PURSUE_VALUES, REACH_METHODS, CONTACT_ROLES, cleanContact, JsonStore, DEFAULT_SETTINGS, CUSTOM_TYPES, MAX_CUSTOM_COLUMNS, normalizeColumns,
   CamdenLogStore, blankProperty, applyPatch, moveToStage, addHistory,
   cleanText, cleanNumber, cleanPct, streetKey, buildCaseMatcher, courtSummary, newId
 };
