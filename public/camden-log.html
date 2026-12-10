@@ -942,6 +942,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       '<div class="how">Assessed value × what nearby homes in ' + esc(s.town) + " sold for relative to their assessments (" + e.ratio + "×), from " + e.compCount +
         " sales within " + mi(e.radiusM) + " in " + e.saleYears[0] + "–" + e.saleYears[1] + ", brought up to " + esc(e.indexedTo) +
         " prices with FHFA’s Camden metro index. It can’t see condition, so check the Zestimate and the house. Calculated " + esc(fmtDate(e.computedAt)) + ".</div>" +
+      (e.confidence === "low" ? '<div class="how" style="color:var(--warn-ink, #9a6700)"><b>Low confidence:</b> ' + esc((e.confidenceWhy || []).join("; ")) + ". Check the Zestimate before relying on it.</div>" : "") +
+      (e.capped ? '<div class="how">Held down from ' + money(e.capped) + " to what the closest sales sell for.</div>" : "") +
       (subj ? '<div class="how">' + subj + "</div>" : "") +
       '<details><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--accent-ink)">Closest sales (' + (e.comps || []).length + ")</summary>" +
         '<table><thead><tr><th>Address</th><th>Sold</th><th class="r">Price</th><th class="r">Today</th><th class="r">Assessed</th><th>Type</th><th class="r">Away</th></tr></thead><tbody>' +

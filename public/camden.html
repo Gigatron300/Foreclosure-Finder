@@ -3234,13 +3234,13 @@
         function saleValueRowHtml(c, sale) {
             const e = caseEstimates.get(String(c.instrumentNumber));
             const est = !e ? `<span title="Working it out from nearby sales">…</span>`
-                : e.value ? `<span title="${escHtml('Likely ' + money0(e.low) + '–' + money0(e.high) + ' · ' + e.compCount + ' nearby sales in ' + (e.town || 'town') + ', indexed to ' + e.indexedTo)}">${money0(e.value)}</span>`
+                : e.value ? `<span title="${escHtml((e.confidence === 'low' ? 'Low confidence: ' + (e.confidenceWhy || []).join('; ') + '. Check Zillow. ' : '') + 'Likely ' + money0(e.low) + '–' + money0(e.high) + ' · ' + e.compCount + ' nearby sales in ' + (e.town || 'town') + ', indexed to ' + e.indexedTo)}"${e.confidence === 'low' ? ' style="text-decoration:underline dotted"' : ''}>${e.confidence === 'low' ? '~' : ''}${money0(e.value)}</span>`
                 : `<span title="${escHtml(e.error || 'No estimate')}" style="opacity:.6">n/a</span>`;
             const spread = estSpreadFor(c);
             const diff = spread == null ? '<span style="opacity:.6">—</span>'
                 : `<span style="color:${spread < 0 ? 'var(--danger, #b22222)' : 'var(--success, #1a7f37)'}">${spread < 0 ? '−' : ''}${money0(Math.abs(spread))}</span>`;
             return `<div class="value-row" data-valrow="${escHtml(String(c.instrumentNumber))}">
-                <div class="value-item"><div class="value-amount">${est}</div><div class="value-label">Est. Value</div></div>
+                <div class="value-item"><div class="value-amount">${est}</div><div class="value-label">Est. Value${e && e.value && e.confidence === 'low' ? ' · low conf.' : ''}</div></div>
                 <div class="value-item"><div class="value-amount">${sale.upset ? money0(sale.upset) : '—'}</div><div class="value-label">Upset</div></div>
                 <div class="value-item"><div class="value-amount">${diff}</div><div class="value-label">Difference</div></div>
                 ${c.lastSaleDate ? `<div class="value-item"><div class="value-amount" style="font-size:0.85rem;">${formatSaleDate(c.lastSaleDate)}</div><div class="value-label">Sold Date</div></div>` : ''}

@@ -33,7 +33,7 @@ const {
 const allLogColumns = data => Object.values(STAGE_LAYOUTS).reduce((all, l) => all.concat(data[l.key] || []), data.columns || []);
 const { importWorkbook: importCamdenWorkbook } = require('./scrapers/camden-log-import');
 const sheriffOutcomes = require('./scrapers/sheriff-outcomes');
-const { estimateValue, parseParcelText } = require('./scrapers/value-estimate');
+const { estimateValue, parseParcelText, METHOD_VERSION } = require('./scrapers/value-estimate');
 // NOTE: nj-courts-status.js Puppeteer scraper removed - NJ Courts blocks datacenter IPs with CAPTCHA
 // Court status is now checked via browser-based bookmarklet (court-status-bookmarklet.js)
 
@@ -2535,7 +2535,7 @@ async function computeEstimate(p, county) {
 function estimateDue(p) {
   if (!ESTIMATE_STAGES.includes(p.stage)) return false;
   const e = p.valueEstimate;
-  if (!e || e.forAddress !== p.address) return true;
+  if (!e || e.forAddress !== p.address || (!e.error && e.method !== METHOD_VERSION)) return true;
   const age = Date.now() - Date.parse(e.computedAt || 0);
   return age > (e.error ? ESTIMATE_RETRY_MS : ESTIMATE_MAX_AGE_MS);
 }
@@ -2567,7 +2567,7 @@ function fillEstimates(county) {
 function caseEstimatesFile(county) { return path.join(CONFIG.outputDir, county.key + '-case-estimates.json'); }
 function caseAddress(c) { return c.propertyAddress ? [c.propertyAddress, c.town || c.resolvedMunicipality, 'NJ'].filter(Boolean).join(', ') : ''; }
 function caseEstimateDue(e, c) {
-  if (!e || e.forAddress !== caseAddress(c)) return true;
+  if (!e || e.forAddress !== caseAddress(c) || (!e.error && e.method !== METHOD_VERSION)) return true;
   return Date.now() - Date.parse(e.computedAt || 0) > (e.error ? ESTIMATE_RETRY_MS : ESTIMATE_MAX_AGE_MS);
 }
 function fillCaseEstimates(county, cases) {
@@ -2602,7 +2602,7 @@ app.post(COUNTY_API + '/case-estimates', async (req, res) => {
     for (const c of cases) {
       const inst = String(c.instrumentNumber);
       const e = (store.byCase || {})[inst];
-      if (e) estimates[inst] = { value: e.value || null, low: e.low || null, high: e.high || null, error: e.error || null,
+      if (e) estimates[inst] = { value: e.value || null, low: e.low || null, high: e.high || null, error: e.error || null, confidence: e.confidence || null, confidenceWhy: e.confidenceWhy || [], capped: e.capped || null,
         compCount: e.compCount || 0, town: e.subject && e.subject.town, indexedTo: e.indexedTo, computedAt: e.computedAt };
       if (caseEstimateDue(e, c)) due.push(c);
     }

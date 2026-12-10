@@ -113,26 +113,53 @@ function parseParcelText(s) {
   return b && l ? { block: b[1].replace(/\.$/, ''), lot: l[1].replace(/\.$/, '') } : null;
 }
 
+// Block / lot as the state writes them: court and county records drop trailing
+// zeros ("1.1" for block 1.10), so try those spellings too.
+function parcelSpellings(v) {
+  const s = String(v || '').trim().toUpperCase();
+  const out = new Set([s]);
+  const m = s.match(/^(\d+)\.(\d+)$/);
+  if (m) for (let d = m[2]; d.length < 3; ) { d += '0'; out.add(m[1] + '.' + d); }
+  if (/^\d+\.0+$/.test(s)) out.add(s.replace(/\.0+$/, ''));
+  return [...out];
+}
+const DIRECTIONS = ['N', 'S', 'E', 'W', 'NORTH', 'SOUTH', 'EAST', 'WEST'];
+function streetParts(s) {
+  const m = String(s || '').split(',')[0].toUpperCase().trim().match(/^(\d+[A-Z]?)(?:-\d+[A-Z]?)?\s+(.+)$/);
+  if (!m) return null;
+  const words = m[2].split(/[\s.]+/).filter(Boolean).map(w => STREET_WORDS[w] || w);
+  return { num: m[1], words, name: words.find(w => !DIRECTIONS.includes(w)) || words[0] };
+}
+// Same house number and the same street name word, whole words only (ELM is not BELMONT).
+function sameStreet(propLoc, want) {
+  const p = streetParts(propLoc);
+  return !!(p && want && p.num === want.num && p.words.includes(want.name));
+}
+
 // hints: { address, town, block, lot }
 async function findSubject(county, hints) {
   const prefix = COUNTY_PREFIX[county];
   if (!prefix) throw new Error('No parcel data for this county');
   const base = { outFields: FIELDS, returnGeometry: 'true', outSR: '4326' };
+  const town = hints.town || String(hints.address || '').split(',').slice(1).join(' ');
+  const want = streetParts(hints.address);
+  let byParcel = null;
   if (hints.block && hints.lot) {
-    const j = await getJson(PARCELS_URL, { ...base, where: `PCL_MUN LIKE '${prefix}%' AND PCLBLOCK='${sq(hints.block)}' AND PCLLOT='${sq(hints.lot)}'` });
-    const hit = pickByTown(j.features || [], hints.town || hints.address);
-    if (hit) return { feature: hit, via: 'block / lot' };
+    const list = a => a.map(v => `'${sq(v)}'`).join(',');
+    const j = await getJson(PARCELS_URL, { ...base, where: `PCL_MUN LIKE '${prefix}%' AND PCLBLOCK IN (${list(parcelSpellings(hints.block))}) AND PCLLOT IN (${list(parcelSpellings(hints.lot))})` });
+    let feats = j.features || [];
+    const atAddress = feats.filter(f => sameStreet(f.attributes.PROP_LOC, want));
+    if (atAddress.length) feats = atAddress;
+    byParcel = pickByTown(feats, town);
+    // The block / lot agrees with the address (or there is no address to check): done.
+    if (byParcel && (!want || atAddress.length)) return { feature: byParcel, via: 'block / lot' };
   }
-  const street = String(hints.address || '').split(',')[0].toUpperCase().trim();
-  const m = street.match(/^(\d+[A-Z]?)\s+(.+)$/);
-  if (!m) return null;
-  const words = m[2].split(/\s+/).map(w => STREET_WORDS[w] || w);
-  // House number + first street word; the rest varies (AVE / AVENUE, N / NORTH).
-  const first = words.find(w => !['N', 'S', 'E', 'W', 'NORTH', 'SOUTH', 'EAST', 'WEST'].includes(w)) || words[0];
-  const j = await getJson(PARCELS_URL, { ...base, where: `PCL_MUN LIKE '${prefix}%' AND PROP_LOC LIKE '${sq(m[1])} %${sq(first)}%'` });
-  const feats = (j.features || []).filter(f => String(f.attributes.PROP_LOC || '').toUpperCase().startsWith(m[1] + ' '));
-  const hit = pickByTown(feats, hints.town || String(hints.address || '').split(',').slice(1).join(' '));
-  return hit ? { feature: hit, via: 'address' } : null;
+  if (want) {
+    const j = await getJson(PARCELS_URL, { ...base, where: `PCL_MUN LIKE '${prefix}%' AND PROP_LOC LIKE '${sq(want.num)} %${sq(want.name.slice(0, 4))}%'` });
+    const hit = pickByTown((j.features || []).filter(f => sameStreet(f.attributes.PROP_LOC, want)), town);
+    if (hit) return { feature: hit, via: 'address' };
+  }
+  return byParcel ? { feature: byParcel, via: 'block / lot' } : null;
 }
 
 // ---- Estimate ----------------------------------------------------------------
@@ -142,6 +169,8 @@ function quantile(sorted, p) {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
 }
 const round = (n, to = 1000) => Math.round(n / to) * to;
+// Bump when the method changes, so saved estimates get worked out again.
+const METHOD_VERSION = 2;
 
 async function estimateValue({ county, address, town, block, lot, hpiCacheFile }) {
   const subject = await findSubject(county, { address, town, block, lot });
@@ -176,17 +205,39 @@ async function estimateValue({ county, address, town, block, lot, hpiCacheFile }
   if (used.length < 3) return { error: `Only ${used.length} usable sale${used.length === 1 ? '' : 's'} nearby in ${s.MUN_NAME}`, subject: subjectOut(s, subject.via) };
   const ratios = used.map(c => c.ratio).sort((a, b) => a - b);
   const mid = quantile(ratios, 0.5);
+  // Backtested on 1,600 Camden County 2024 sales: a house assessed above nearly
+  // every nearby sale gets overestimated (assessments there run out of line),
+  // so the estimate never goes past what the 15 nearest homes sell for
+  // (their 90th percentile, today's prices).
+  const nearest = [...used].sort((a, b) => a.distanceM - b.distanceM).slice(0, 15).map(c => c.adjusted).sort((a, b) => a - b);
+  const cap = quantile(nearest, 0.9);
+  const raw = s.NET_VALUE * mid;
+  const value = Math.min(raw, cap);
+  const scale = value / raw;
+  // Low confidence where the backtest missed by 20%+ about half the time: the
+  // nearby sales disagree with each other, or the house is assessed above or
+  // below nearly all of them.
+  const spread = quantile(ratios.map(r => Math.abs(r / mid - 1)).sort((a, b) => a - b), 0.5);
+  const rank = used.filter(c => c.assessed < s.NET_VALUE).length / used.length;
+  const why = [];
+  if (spread >= 0.15) why.push('nearby sales vary a lot for their assessments');
+  if (rank >= 0.95) why.push('assessed higher than nearly every nearby sale');
+  if (rank < 0.05) why.push('assessed lower than nearly every nearby sale');
   return {
-    value: round(s.NET_VALUE * mid),
-    low: round(s.NET_VALUE * quantile(ratios, 0.25)),
-    high: round(s.NET_VALUE * quantile(ratios, 0.75)),
+    value: round(value),
+    low: round(s.NET_VALUE * quantile(ratios, 0.25) * scale),
+    high: round(Math.min(s.NET_VALUE * quantile(ratios, 0.75), cap * 1.1)),
     ratio: Math.round(mid * 1000) / 1000,
+    capped: value < raw ? round(raw) : null,
+    confidence: why.length ? 'low' : 'normal',
+    confidenceWhy: why,
+    method: METHOD_VERSION,
     compCount: used.length,
     radiusM: radius,
     saleYears: [Number('20' + years[years.length - 1]), Number('20' + years[0])],
     indexedTo: hpi.latest,
     subject: subjectOut(s, subject.via),
-    comps: used.sort((a, b) => a.distanceM - b.distanceM).slice(0, 12).map(({ ratio, ...c }) => c),
+    comps: used.sort((a, b) => a.distanceM - b.distanceM).slice(0, 12).map(({ ratio, adjusted, ...c }) => c),
     computedAt: new Date().toISOString()
   };
 }
@@ -209,7 +260,7 @@ function compOut(f, at, hpi) {
   return {
     address: String(a.PROP_LOC || '').trim(), saleDate: d.iso, salePrice: a.SALE_PRICE,
     adjustedPrice: round(adjusted, 100), assessed: a.NET_VALUE, bldg: a.BLDG_DESC || '', yearBuilt: a.YR_CONSTR || null,
-    distanceM: c ? Math.round(metersBetween(at, c)) : null, ratio: adjusted / a.NET_VALUE
+    distanceM: c ? Math.round(metersBetween(at, c)) : null, ratio: adjusted / a.NET_VALUE, adjusted
   };
 }
 function subjectOut(a, via) {
@@ -219,4 +270,4 @@ function subjectOut(a, via) {
   };
 }
 
-module.exports = { estimateValue, deedDate, parseParcelText, loadHpi };
+module.exports = { estimateValue, deedDate, parseParcelText, loadHpi, METHOD_VERSION };
