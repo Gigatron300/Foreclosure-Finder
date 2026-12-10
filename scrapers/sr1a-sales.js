@@ -87,7 +87,7 @@ async function fetchSales() {
   return { fetchedAt: Date.now(), files, newest: sales.reduce((m, s) => s.date > m ? s.date : m, ''), sales };
 }
 
-let memo = null, loading = null, lastFail = 0;
+let memo = null, loading = null, lastFail = 0, lastError = null;
 function indexed(data) {
   const byParcel = new Map();
   for (const s of data.sales) {
@@ -108,10 +108,12 @@ async function loadSales(cacheFile) {
     if (Date.now() - lastFail < RETRY_MS) return cached ? (memo = indexed(cached)) : null;
     try {
       const fresh = await fetchSales();
+      if (fresh.sales.length < 1000) throw new Error(`only ${fresh.sales.length} sales in the files; the format may have changed`);
+      lastError = null; lastFail = 0;
       await fs.writeFile(cacheFile, JSON.stringify(fresh));
       return (memo = indexed(fresh));
     } catch (e) {
-      lastFail = Date.now();
+      lastFail = Date.now(); lastError = e.message;
       console.warn('SR1A sales download failed:', e.message);
       return cached ? (memo = indexed(cached)) : null;
     }
@@ -119,4 +121,9 @@ async function loadSales(cacheFile) {
   return loading;
 }
 
-module.exports = { loadSales, salesKey, parcelKey, unzipFirst };
+// For the page warning: when the data was saved and the last download error.
+function salesStatus() {
+  return { fetchedAt: memo ? memo.fetchedAt : null, newest: memo ? memo.newest : null, error: lastError, errorAt: lastError ? lastFail : null };
+}
+
+module.exports = { loadSales, salesKey, parcelKey, unzipFirst, salesStatus };

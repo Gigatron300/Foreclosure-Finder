@@ -494,6 +494,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .est-box th { text-align: left; color: var(--ink-3); font-weight: 600; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--hairline); }
 .est-box td { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--hairline); white-space: nowrap; }
 .est-box td.r, .est-box th.r { text-align: right; }
+.data-warning { margin: 0 0 12px; padding: 10px 12px; border: 1px solid #d4a72c; border-left-width: 4px; border-radius: var(--radius); background: #fff8c5; color: #4d3800; font-size: 13px; }
 .reo-banner { margin: 10px 0 0; padding: 10px 12px; border: 1px dashed var(--stage-color, var(--st-reo)); border-radius: var(--radius); font-size: 13px; background: var(--surface); }
 .reo-banner ul { margin: 6px 0 0; padding-left: 18px; }
 .reo-banner li { margin: 3px 0; }
@@ -574,6 +575,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 </header>
 
 <main class="wrap">
+  <div class="data-warning" id="dataWarning" role="status" hidden></div>
   <div class="topbar">
     <div>
       <h1>Camden County Log</h1>
@@ -841,6 +843,10 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   };
   async function load() {
     data = await api("GET", LOG_API);
+    // The value estimate's downloads (state sales, FHFA index) failing or going stale.
+    const dw = document.getElementById("dataWarning");
+    dw.hidden = !data.estimateDataWarning;
+    dw.textContent = data.estimateDataWarning ? "⚠ Est. value data isn’t updating. " + data.estimateDataWarning : "";
     if (!data.stages.some(s => s.id === stage) && !(stage.startsWith("visit:") && data.users.includes(stage.slice(6)))) stage = "log";
     if (me) me.reviewer = data.reviewers.includes(me.user);
     renderAll();

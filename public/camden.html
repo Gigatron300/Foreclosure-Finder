@@ -1360,6 +1360,7 @@
                 </div>
             </div>
 
+            <div id="estDataWarning" role="status" hidden style="margin:0 0 12px;padding:10px 12px;border:1px solid #d4a72c;border-left-width:4px;border-radius:8px;background:#fff8c5;color:#4d3800;font-size:13px;"></div>
             <div class="cases-grid" id="casesGrid">
                 <div class="loading"><div class="spinner"></div><p>Loading cases...</p></div>
             </div>
@@ -3268,6 +3269,8 @@
                     if (!r.ok) return;
                     const out = await r.json();
                     pending += out.pending || 0;
+                    const dw = document.getElementById('estDataWarning');
+                    if (dw) { dw.hidden = !out.dataWarning; dw.textContent = out.dataWarning ? '⚠ Est. value data isn’t updating. ' + out.dataWarning : ''; }
                     for (const [inst, e] of Object.entries(out.estimates || {})) {
                         const was = caseEstimates.get(inst);
                         if (!was || was.computedAt !== e.computedAt) { caseEstimates.set(inst, e); changed.push(inst); }

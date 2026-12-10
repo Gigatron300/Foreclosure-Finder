@@ -33,7 +33,7 @@ const {
 const allLogColumns = data => Object.values(STAGE_LAYOUTS).reduce((all, l) => all.concat(data[l.key] || []), data.columns || []);
 const { importWorkbook: importCamdenWorkbook } = require('./scrapers/camden-log-import');
 const sheriffOutcomes = require('./scrapers/sheriff-outcomes');
-const { estimateValue, parseParcelText, METHOD_VERSION } = require('./scrapers/value-estimate');
+const { estimateValue, parseParcelText, dataWarning, METHOD_VERSION } = require('./scrapers/value-estimate');
 // NOTE: nj-courts-status.js Puppeteer scraper removed - NJ Courts blocks datacenter IPs with CAPTCHA
 // Court status is now checked via browser-based bookmarklet (court-status-bookmarklet.js)
 
@@ -2608,7 +2608,7 @@ app.post(COUNTY_API + '/case-estimates', async (req, res) => {
       if (caseEstimateDue(e, c)) due.push(c);
     }
     if (due.length) fillCaseEstimates(county, due).catch(() => {});
-    res.json({ estimates, pending: due.length + (county.caseQueue ? county.caseQueue.size : 0) });
+    res.json({ estimates, pending: due.length + (county.caseQueue ? county.caseQueue.size : 0), dataWarning: dataWarning() });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -2652,6 +2652,7 @@ app.get(COUNTY_API + '/log', async (req, res) => {
       reoColumns: data.reoColumns,
       sheriffColumns: data.sheriffColumns,
       reachMethods: REACH_METHODS,
+      estimateDataWarning: dataWarning(),
       contacts: Object.values(await contactsById()),
       contactRoles: CONTACT_ROLES,
       stages: CAMDEN_LOG_STAGES.map(id => ({ id, name: CAMDEN_LOG_STAGE_NAMES[id] })),

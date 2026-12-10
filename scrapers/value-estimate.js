@@ -16,7 +16,7 @@
 // quarterly all-transactions HPI (public CSV).
 
 const fs = require('fs').promises;
-const { loadSales, salesKey } = require('./sr1a-sales');
+const { loadSales, salesKey, salesStatus } = require('./sr1a-sales');
 
 const PARCELS_URL = 'https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0/query';
 const HPI_URL = 'https://www.fhfa.gov/hpi/download/quarterly_datasets/hpi_at_metro.csv';
@@ -67,13 +67,32 @@ function metersBetween([lon1, lat1], [lon2, lat2]) {
 }
 
 // ---- FHFA index ------------------------------------------------------------
-let hpiMemo = null;
+let hpiMemo = null, hpiError = null, hpiErrorAt = 0;
+const HPI_RETRY_MS = 24 * 60 * 60 * 1000;
+// Refreshes monthly; when the download fails, keeps using the last saved copy
+// (and says so through dataStatus()) rather than failing every estimate.
 async function loadHpi(cacheFile) {
   if (hpiMemo && Date.now() - hpiMemo.fetchedAt < HPI_MAX_AGE_MS) return hpiMemo;
+  let cached = hpiMemo;
   try {
-    const cached = JSON.parse(await fs.readFile(cacheFile, 'utf8'));
+    cached = JSON.parse(await fs.readFile(cacheFile, 'utf8'));
     if (Date.now() - cached.fetchedAt < HPI_MAX_AGE_MS) return (hpiMemo = cached);
   } catch (e) { /* no cache yet */ }
+  if (cached && Date.now() - hpiErrorAt < HPI_RETRY_MS) return (hpiMemo = cached);
+  try {
+    const fresh = await downloadHpi();
+    hpiError = null; hpiErrorAt = 0;
+    hpiMemo = fresh;
+    try { await fs.writeFile(cacheFile, JSON.stringify(hpiMemo)); } catch (e) { /* cache is optional */ }
+    return hpiMemo;
+  } catch (e) {
+    hpiError = e.message; hpiErrorAt = Date.now();
+    console.warn('FHFA index download failed:', e.message);
+    if (cached) return (hpiMemo = cached);
+    throw e;
+  }
+}
+async function downloadHpi() {
   const r = await fetch(HPI_URL, { signal: AbortSignal.timeout(60000) });
   if (!r.ok) throw new Error(`FHFA index download failed (${r.status})`);
   const text = await r.text();
@@ -85,9 +104,21 @@ async function loadHpi(cacheFile) {
   }
   const keys = Object.keys(index).sort();
   if (!keys.length) throw new Error('FHFA index had no Camden metro rows');
-  hpiMemo = { fetchedAt: Date.now(), index, latest: keys[keys.length - 1] };
-  try { await fs.writeFile(cacheFile, JSON.stringify(hpiMemo)); } catch (e) { /* cache is optional */ }
-  return hpiMemo;
+  return { fetchedAt: Date.now(), index, latest: keys[keys.length - 1] };
+}
+
+// Something worth showing on the pages when the estimate data isn't updating:
+// a failed download, or data that hasn't refreshed in 45+ days. null when fine.
+const STALE_MS = 45 * 24 * 60 * 60 * 1000;
+function dataWarning() {
+  const day = t => new Date(t).toLocaleDateString('en-US', { timeZone: 'America/New_York' });
+  const out = [];
+  const s = salesStatus();
+  if (s.error) out.push(`Couldn’t download the state’s sales data (${day(s.errorAt)}): ${s.error}.` + (s.fetchedAt ? ` Estimates use sales saved ${day(s.fetchedAt)}.` : ' Estimates fall back to sales through 2024.'));
+  else if (s.fetchedAt && Date.now() - s.fetchedAt > STALE_MS) out.push(`The state’s sales data hasn’t refreshed since ${day(s.fetchedAt)}.`);
+  if (hpiError) out.push(`Couldn’t download the FHFA price index (${day(hpiErrorAt)}): ${hpiError}.` + (hpiMemo ? ` Using the copy saved ${day(hpiMemo.fetchedAt)}.` : ''));
+  else if (hpiMemo && Date.now() - hpiMemo.fetchedAt > STALE_MS) out.push(`The FHFA price index hasn’t refreshed since ${day(hpiMemo.fetchedAt)}.`);
+  return out.length ? out.join(' ') : null;
 }
 // Growth factor from a sale's quarter to the newest quarter.
 function hpiFactor(hpi, y, m) {
@@ -345,4 +376,4 @@ function subjectOut(a, via) {
   };
 }
 
-module.exports = { estimateValue, deedDate, parseParcelText, loadHpi, METHOD_VERSION };
+module.exports = { estimateValue, deedDate, parseParcelText, loadHpi, dataWarning, METHOD_VERSION };
