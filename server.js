@@ -2521,6 +2521,7 @@ const ESTIMATE_STAGES = ['sheriff'];
 const ESTIMATE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const ESTIMATE_RETRY_MS = 7 * 24 * 60 * 60 * 1000;   // after a miss (no parcel / too few sales)
 const HPI_CACHE_FILE = path.join(CONFIG.outputDir, 'fhfa-hpi-camden.json');
+const SALES_CACHE_FILE = path.join(CONFIG.outputDir, 'nj-sr1a-sales.json');   // state sales files, refreshed monthly
 
 async function computeEstimate(p, county) {
   const c = (await camdenCourtMatcher(county))(p);
@@ -2528,7 +2529,7 @@ async function computeEstimate(p, county) {
   const parcel = c && c.block && c.lot ? { block: String(c.block), lot: String(c.lot) } : fromSheriff;
   const est = await estimateValue({
     county: county.key, address: p.address, town: (c && (c.town || c.resolvedMunicipality)) || '',
-    block: parcel && parcel.block, lot: parcel && parcel.lot, hpiCacheFile: HPI_CACHE_FILE
+    block: parcel && parcel.block, lot: parcel && parcel.lot, hpiCacheFile: HPI_CACHE_FILE, salesCacheFile: SALES_CACHE_FILE
   });
   return { ...est, forAddress: p.address, computedAt: new Date().toISOString() };
 }
@@ -2581,7 +2582,7 @@ function fillCaseEstimates(county, cases) {
       let est;
       try {
         est = await estimateValue({ county: county.key, address: caseAddress(c), town: c.town || c.resolvedMunicipality || '',
-          block: c.block, lot: c.lot, hpiCacheFile: HPI_CACHE_FILE });
+          block: c.block, lot: c.lot, hpiCacheFile: HPI_CACHE_FILE, salesCacheFile: SALES_CACHE_FILE });
       } catch (e) { console.warn(`${county.label} card value estimate failed for ${inst}:`, e.message); continue; }
       const store = await readJsonFileSafe(caseEstimatesFile(county), { byCase: {} });
       store.byCase = store.byCase || {};

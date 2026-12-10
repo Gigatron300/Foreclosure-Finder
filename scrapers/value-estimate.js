@@ -16,6 +16,7 @@
 // quarterly all-transactions HPI (public CSV).
 
 const fs = require('fs').promises;
+const { loadSales, salesKey } = require('./sr1a-sales');
 
 const PARCELS_URL = 'https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0/query';
 const HPI_URL = 'https://www.fhfa.gov/hpi/download/quarterly_datasets/hpi_at_metro.csv';
@@ -27,6 +28,7 @@ const RADII_M = [800, 1600, 3200];        // widen until there are enough sales
 const MIN_COMPS = 5;
 const MIN_PRICE = 25000;                  // below this it's a nominal / family transfer
 const SALE_YEARS = 3;                     // look back this many deed years from the newest in the layer
+const RECENT_MONTHS = 24;                 // state sales files: use sales this recent first
 const FIELDS = 'PCL_MUN,MUN_NAME,PCLBLOCK,PCLLOT,PCLQCODE,PROP_LOC,PROP_CLASS,NET_VALUE,SALE_PRICE,DEED_DATE,SALES_CODE,BLDG_DESC,YR_CONSTR';
 
 async function getJson(url, params) {
@@ -170,9 +172,9 @@ function quantile(sorted, p) {
 }
 const round = (n, to = 1000) => Math.round(n / to) * to;
 // Bump when the method changes, so saved estimates get worked out again.
-const METHOD_VERSION = 2;
+const METHOD_VERSION = 3;
 
-async function estimateValue({ county, address, town, block, lot, hpiCacheFile }) {
+async function estimateValue({ county, address, town, block, lot, hpiCacheFile, salesCacheFile, asOf }) {
   const subject = await findSubject(county, { address, town, block, lot });
   if (!subject) return { error: 'Couldn’t find this address in the state parcel records' };
   const s = subject.feature.attributes;
@@ -181,6 +183,73 @@ async function estimateValue({ county, address, town, block, lot, hpiCacheFile }
   if (!at) return { error: 'The parcel has no map shape to search around', subject: subjectOut(s, subject.via) };
   const hpi = await loadHpi(hpiCacheFile);
 
+  // Comps: the state's sales files first (sales through a few months ago);
+  // the parcel layer's own sale fields (which stop at the end of 2024) if
+  // those can't be had.
+  const sales = salesCacheFile ? await loadSales(salesCacheFile).catch(() => null) : null;
+  // asOf (backtests only): pretend it's that date, using only sales before it.
+  const view = sales && asOf ? { ...sales, newest: asOf, byParcel: { get: k => (sales.byParcel.get(k) || []).filter(x => x.date < asOf) } } : sales;
+  const found = view ? await recentComps(s, at, hpi, view) : null;
+  const { comps, radius, saleYears, source } = found && trim(found.comps).length >= 3 ? found : await layerComps(s, at, hpi);
+  return finish(s, subject, hpi, comps, radius, saleYears, source);
+}
+
+// Residential parcels near the subject, matched by block / lot to state sales.
+async function recentComps(s, at, hpi, sales) {
+  const newest = new Date(sales.newest + 'T00:00:00Z');
+  const cutoff = new Date(Date.UTC(newest.getUTCFullYear(), newest.getUTCMonth() - RECENT_MONTHS, newest.getUTCDate())).toISOString().slice(0, 10);
+  const subjectKey = salesKey(s.PCL_MUN, s.PCLBLOCK, s.PCLLOT);
+  const parcels = new Map();
+  const gather = (since) => {
+    const out = [];
+    for (const [k, list] of parcels) {
+      if (k === subjectKey) continue;
+      const sale = (sales.byParcel.get(k) || []).filter(x => x.date >= since).sort((a, b) => b.date < a.date ? -1 : 1)[0];
+      if (!sale) continue;
+      const p = list[0];
+      // Condos share a block / lot; then the sale's own assessment is the one to use.
+      const assessed = list.length === 1 && p.NET_VALUE ? p.NET_VALUE : sale.assessed;
+      const factor = hpiFactor(hpi, +sale.date.slice(0, 4), +sale.date.slice(5, 7));
+      if (!assessed || !factor) continue;
+      const adjusted = sale.price * factor;
+      out.push({
+        address: String(p.PROP_LOC || sale.address || '').trim(), saleDate: sale.date, salePrice: sale.price,
+        adjustedPrice: round(adjusted, 100), assessed, bldg: p.BLDG_DESC || '', yearBuilt: sale.yearBuilt || p.YR_CONSTR || null,
+        sqft: sale.sqft || null, distanceM: Math.round(metersBetween(at, p.at)), ratio: adjusted / assessed, adjusted
+      });
+    }
+    return out;
+  };
+  let comps = [], radius = null;
+  for (const r of RADII_M) {
+    for (let page = 0; page < 5; page++) {
+      const j = await getJson(PARCELS_URL, {
+        where: `PCL_MUN='${sq(s.PCL_MUN)}' AND PROP_CLASS='2'`,
+        geometry: `${at[0]},${at[1]}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
+        distance: String(r), units: 'esriSRUnit_Meter', outFields: 'PCLBLOCK,PCLLOT,PCLQCODE,PROP_LOC,NET_VALUE,BLDG_DESC,YR_CONSTR',
+        returnGeometry: 'false', returnCentroid: 'true', outSR: '4326', orderByFields: 'OBJECTID',
+        resultOffset: String(page * 2000), resultRecordCount: '2000'
+      });
+      for (const f of j.features || []) {
+        if (!f.centroid) continue;
+        const k = salesKey(s.PCL_MUN, f.attributes.PCLBLOCK, f.attributes.PCLLOT);
+        if (!parcels.has(k)) parcels.set(k, []);
+        if (!parcels.get(k).some(x => x.PCLQCODE === f.attributes.PCLQCODE)) parcels.get(k).push({ ...f.attributes, at: [f.centroid.x, f.centroid.y] });
+      }
+      if (!j.exceededTransferLimit) break;
+    }
+    comps = gather(cutoff);
+    radius = r;
+    if (trim(comps).length >= MIN_COMPS) break;
+  }
+  // Few recent sales even 2 miles out: take everything the files have.
+  if (trim(comps).length < MIN_COMPS) comps = gather('');
+  if (!comps.length) return null;
+  const years = comps.map(c => +c.saleDate.slice(0, 4));
+  return { comps, radius, saleYears: [Math.min(...years), Math.max(...years)], source: 'NJ SR1A sales through ' + sales.newest };
+}
+
+async function layerComps(s, at, hpi) {
   // The newest deed year in this town decides the look-back window.
   const newest = await getJson(PARCELS_URL, {
     where: `PCL_MUN='${sq(s.PCL_MUN)}' AND SALE_PRICE>=${MIN_PRICE} AND DEED_DATE LIKE '2%'`,
@@ -201,6 +270,10 @@ async function estimateValue({ county, address, town, block, lot, hpiCacheFile }
     radius = r;
     if (trim(comps).length >= MIN_COMPS) break;
   }
+  return { comps, radius, saleYears: [Number('20' + years[years.length - 1]), Number('20' + years[0])], source: 'parcel layer sales' };
+}
+
+function finish(s, subject, hpi, comps, radius, saleYears, source) {
   const used = trim(comps);
   if (used.length < 3) return { error: `Only ${used.length} usable sale${used.length === 1 ? '' : 's'} nearby in ${s.MUN_NAME}`, subject: subjectOut(s, subject.via) };
   const ratios = used.map(c => c.ratio).sort((a, b) => a - b);
@@ -234,7 +307,9 @@ async function estimateValue({ county, address, town, block, lot, hpiCacheFile }
     method: METHOD_VERSION,
     compCount: used.length,
     radiusM: radius,
-    saleYears: [Number('20' + years[years.length - 1]), Number('20' + years[0])],
+    saleYears,
+    newestSale: used.reduce((m, c) => c.saleDate > m ? c.saleDate : m, ''),
+    source,
     indexedTo: hpi.latest,
     subject: subjectOut(s, subject.via),
     comps: used.sort((a, b) => a.distanceM - b.distanceM).slice(0, 12).map(({ ratio, adjusted, ...c }) => c),

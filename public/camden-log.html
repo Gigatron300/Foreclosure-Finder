@@ -940,15 +940,15 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       '<div class="big"><b>' + money(e.value) + "</b><span>likely " + money(e.low) + " – " + money(e.high) + "</span>" +
         (p.upsetPrice != null ? '<span>vs upset ' + money(p.upsetPrice) + ': <b class="' + (e.value - p.upsetPrice < 0 ? "money-neg" : "money-pos") + '" style="font-size:13px">' + money(e.value - p.upsetPrice) + "</b></span>" : "") + "</div>" +
       '<div class="how">Assessed value × what nearby homes in ' + esc(s.town) + " sold for relative to their assessments (" + e.ratio + "×), from " + e.compCount +
-        " sales within " + mi(e.radiusM) + " in " + e.saleYears[0] + "–" + e.saleYears[1] + ", brought up to " + esc(e.indexedTo) +
+        " sales within " + mi(e.radiusM) + " in " + e.saleYears[0] + "–" + e.saleYears[1] + (e.newestSale ? " (newest " + esc(ymd(e.newestSale)) + ")" : "") + ", brought up to " + esc(e.indexedTo) +
         " prices with FHFA’s Camden metro index. It can’t see condition, so check the Zestimate and the house. Calculated " + esc(fmtDate(e.computedAt)) + ".</div>" +
       (e.confidence === "low" ? '<div class="how" style="color:var(--warn-ink, #9a6700)"><b>Low confidence:</b> ' + esc((e.confidenceWhy || []).join("; ")) + ". Check the Zestimate before relying on it.</div>" : "") +
       (e.capped ? '<div class="how">Held down from ' + money(e.capped) + " to what the closest sales sell for.</div>" : "") +
       (subj ? '<div class="how">' + subj + "</div>" : "") +
       '<details><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--accent-ink)">Closest sales (' + (e.comps || []).length + ")</summary>" +
-        '<table><thead><tr><th>Address</th><th>Sold</th><th class="r">Price</th><th class="r">Today</th><th class="r">Assessed</th><th>Type</th><th class="r">Away</th></tr></thead><tbody>' +
+        '<table><thead><tr><th>Address</th><th>Sold</th><th class="r">Price</th><th class="r">Today</th><th class="r">Assessed</th><th>Type</th><th class="r">Sq ft</th><th class="r">Away</th></tr></thead><tbody>' +
         (e.comps || []).map(c => "<tr><td>" + esc(c.address) + "</td><td>" + esc(ymd(c.saleDate)) + '</td><td class="r">' + money(c.salePrice) + '</td><td class="r">' + money(c.adjustedPrice) +
-          '</td><td class="r">' + money(c.assessed) + "</td><td>" + esc(c.bldg) + '</td><td class="r">' + mi(c.distanceM) + "</td></tr>").join("") +
+          '</td><td class="r">' + money(c.assessed) + "</td><td>" + esc(c.bldg) + '</td><td class="r">' + (c.sqft ? Number(c.sqft).toLocaleString() : "") + '</td><td class="r">' + mi(c.distanceM) + "</td></tr>").join("") +
         "</tbody></table></details>" +
       '<div style="margin-top:8px">' + btn + "</div></div>";
   }
