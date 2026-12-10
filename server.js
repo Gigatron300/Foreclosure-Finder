@@ -33,6 +33,7 @@ const {
 const allLogColumns = data => Object.values(STAGE_LAYOUTS).reduce((all, l) => all.concat(data[l.key] || []), data.columns || []);
 const { importWorkbook: importCamdenWorkbook } = require('./scrapers/camden-log-import');
 const sheriffOutcomes = require('./scrapers/sheriff-outcomes');
+const { estimateValue, parseParcelText } = require('./scrapers/value-estimate');
 // NOTE: nj-courts-status.js Puppeteer scraper removed - NJ Courts blocks datacenter IPs with CAPTCHA
 // Court status is now checked via browser-based bookmarklet (court-status-bookmarklet.js)
 
@@ -2511,6 +2512,119 @@ app.delete(COUNTY_API + '/log/contacts/:id', requireTracker, requireReviewer, as
   }
 });
 
+// ---- Estimated value (Sheriff Sale table) ----
+// Nearby same-town sales from the state parcel records, adjusted to today with
+// FHFA's Camden metro index (scrapers/value-estimate.js). Filled in the
+// background for properties on the Sheriff Sale table and refreshed monthly;
+// "Recalculate" in the panel runs it on demand.
+const ESTIMATE_STAGES = ['sheriff'];
+const ESTIMATE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const ESTIMATE_RETRY_MS = 7 * 24 * 60 * 60 * 1000;   // after a miss (no parcel / too few sales)
+const HPI_CACHE_FILE = path.join(CONFIG.outputDir, 'fhfa-hpi-camden.json');
+
+async function computeEstimate(p, county) {
+  const c = (await camdenCourtMatcher(county))(p);
+  const fromSheriff = parseParcelText(p.sheriffAuto && p.sheriffAuto.parcel);
+  const parcel = c && c.block && c.lot ? { block: String(c.block), lot: String(c.lot) } : fromSheriff;
+  const est = await estimateValue({
+    county: county.key, address: p.address, town: (c && (c.town || c.resolvedMunicipality)) || '',
+    block: parcel && parcel.block, lot: parcel && parcel.lot, hpiCacheFile: HPI_CACHE_FILE
+  });
+  return { ...est, forAddress: p.address, computedAt: new Date().toISOString() };
+}
+function estimateDue(p) {
+  if (!ESTIMATE_STAGES.includes(p.stage)) return false;
+  const e = p.valueEstimate;
+  if (!e || e.forAddress !== p.address) return true;
+  const age = Date.now() - Date.parse(e.computedAt || 0);
+  return age > (e.error ? ESTIMATE_RETRY_MS : ESTIMATE_MAX_AGE_MS);
+}
+async function saveEstimate(county, id, est) {
+  return county.logStore.update(data => {
+    const p = data.properties[id];
+    if (!p) return null;
+    p.valueEstimate = est;
+    return p;
+  });
+}
+// One background pass per county at a time, one property after another.
+function fillEstimates(county) {
+  if (county.estimating) return county.estimating;
+  county.estimating = (async () => {
+    const due = Object.values((await county.logStore.read()).properties).filter(estimateDue);
+    for (const p of due) {
+      try { await saveEstimate(county, p.id, await computeEstimate(p, county)); }
+      catch (e) { console.warn(`${county.label} value estimate failed for ${p.address}:`, e.message); }
+    }
+  })().finally(() => { county.estimating = null; });
+  return county.estimating;
+}
+
+// ---- Estimated value for NJ Pipeline cards on the sheriff sale list ----
+// The page sends the instrument numbers of its On Sheriff Sale cards; cached
+// estimates come back at once and missing ones are worked out in the background
+// (one county pass at a time), so the page asks again until none are pending.
+function caseEstimatesFile(county) { return path.join(CONFIG.outputDir, county.key + '-case-estimates.json'); }
+function caseAddress(c) { return c.propertyAddress ? [c.propertyAddress, c.town || c.resolvedMunicipality, 'NJ'].filter(Boolean).join(', ') : ''; }
+function caseEstimateDue(e, c) {
+  if (!e || e.forAddress !== caseAddress(c)) return true;
+  return Date.now() - Date.parse(e.computedAt || 0) > (e.error ? ESTIMATE_RETRY_MS : ESTIMATE_MAX_AGE_MS);
+}
+function fillCaseEstimates(county, cases) {
+  county.caseQueue = county.caseQueue || new Map();
+  for (const c of cases) county.caseQueue.set(String(c.instrumentNumber), c);
+  if (county.caseEstimating) return county.caseEstimating;
+  county.caseEstimating = (async () => {
+    while (county.caseQueue.size) {
+      const [inst, c] = county.caseQueue.entries().next().value;
+      county.caseQueue.delete(inst);
+      let est;
+      try {
+        est = await estimateValue({ county: county.key, address: caseAddress(c), town: c.town || c.resolvedMunicipality || '',
+          block: c.block, lot: c.lot, hpiCacheFile: HPI_CACHE_FILE });
+      } catch (e) { console.warn(`${county.label} card value estimate failed for ${inst}:`, e.message); continue; }
+      const store = await readJsonFileSafe(caseEstimatesFile(county), { byCase: {} });
+      store.byCase = store.byCase || {};
+      store.byCase[inst] = { ...est, forAddress: caseAddress(c), computedAt: new Date().toISOString() };
+      await fs.writeFile(caseEstimatesFile(county), JSON.stringify(store));
+    }
+  })().finally(() => { county.caseEstimating = null; });
+  return county.caseEstimating;
+}
+app.post(COUNTY_API + '/case-estimates', async (req, res) => {
+  const county = countyOf(req);
+  try {
+    const ids = new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).slice(0, 1000).map(String));
+    const cases = (await readCamdenCasesForLog(county)).filter(c => ids.has(String(c.instrumentNumber)) && caseAddress(c));
+    const store = await readJsonFileSafe(caseEstimatesFile(county), { byCase: {} });
+    const estimates = {};
+    const due = [];
+    for (const c of cases) {
+      const inst = String(c.instrumentNumber);
+      const e = (store.byCase || {})[inst];
+      if (e) estimates[inst] = { value: e.value || null, low: e.low || null, high: e.high || null, error: e.error || null,
+        compCount: e.compCount || 0, town: e.subject && e.subject.town, indexedTo: e.indexedTo, computedAt: e.computedAt };
+      if (caseEstimateDue(e, c)) due.push(c);
+    }
+    if (due.length) fillCaseEstimates(county, due).catch(() => {});
+    res.json({ estimates, pending: due.length + (county.caseQueue ? county.caseQueue.size : 0) });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post(COUNTY_API + '/log/properties/:id/estimate', requireTracker, async (req, res) => {
+  const county = countyOf(req);
+  try {
+    const p = (await county.logStore.read()).properties[req.params.id];
+    if (!p) return res.status(404).json({ error: 'That property is no longer in the log' });
+    const saved = await saveEstimate(county, p.id, await computeEstimate(p, county));
+    res.json({ property: withCourt(saved, await camdenCourtMatcher(county)) });
+  } catch (e) {
+    res.status(502).json({ error: 'Could not reach the state parcel records: ' + e.message });
+  }
+});
+
 app.post(COUNTY_API + '/log/identify', (req, res) => {
   const who = trackerIdentity(req.body?.user, req.body?.pin);
   if (who.error) return res.status(who.status).json({ error: who.error });
@@ -2525,6 +2639,7 @@ app.get(COUNTY_API + '/log', async (req, res) => {
     try { await cleanCamdenCardTagsOnce(county); } catch (e) { console.warn('Camden card tag cleanup failed:', e.message); }
     const data = await county.logStore.read();
     const match = await camdenCourtMatcher(county);
+    if (Object.values(data.properties).some(estimateDue)) fillEstimates(county).catch(() => {});
     res.json({
       settings: data.settings,
       users: TRACKER_USERS,
@@ -2601,6 +2716,8 @@ app.patch(COUNTY_API + '/log/properties/:id', requireTracker, async (req, res) =
     // Any save (a stage move to Track included, or a docket edit that links the case)
     // clears the card's DOCS PULLED: it's in the log now.
     try { await syncCamdenCardForStage(result.property, result.prevStage, county); await clearDocsPulledForLogged(result.property, county); } catch (e) { console.warn('Camden card tag sync failed:', e.message); }
+    // Moved into Sheriff Sale (or its address changed): start its value estimate now.
+    if (estimateDue(result.property)) fillEstimates(county).catch(() => {});
     res.json({ property: withCourt(result.property, await camdenCourtMatcher(county)) });
   } catch (e) {
     res.status(500).json({ error: e.message });

@@ -1161,6 +1161,8 @@
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="daysSinceFilingDesc" onchange="setSingleFilterValue('sortBy', 'Oldest Filing', true)"> <span>Oldest Filing</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="latestActionDesc" onchange="setSingleFilterValue('sortBy', 'Latest Court Action', true)"> <span>Latest Court Action</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="assessedValue" onchange="setSingleFilterValue('sortBy', 'Assessed Value', true)"> <span>Assessed Value</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="estSpreadAsc" onchange="setSingleFilterValue('sortBy', 'Difference (Low to High)', true)"> <span>Difference (Low to High)</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="estSpreadDesc" onchange="setSingleFilterValue('sortBy', 'Difference (High to Low)', true)"> <span>Difference (High to Low)</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="town" onchange="setSingleFilterValue('sortBy', 'Town', true)"> <span>Town</span></label>
                         </div>
                     </div>
@@ -2684,6 +2686,13 @@
             return isNaN(t) ? 0 : t;
         }
 
+        function bySpread(a, b, dir) {
+            const x = estSpreadFor(a), y = estSpreadFor(b);
+            if (x == null && y == null) return 0;
+            if (x == null) return 1;
+            if (y == null) return -1;
+            return (x - y) * dir;
+        }
         function sortCases(cases, sortBy) {
             const sorters = {
                 sellerScoreDesc: (a, b) => (b.sellerScore || 0) - (a.sellerScore || 0),
@@ -2691,6 +2700,9 @@
                 daysSinceFilingAsc: (a, b) => (a.daysSinceFiling || 0) - (b.daysSinceFiling || 0),
                 daysSinceFilingDesc: (a, b) => (b.daysSinceFiling || 0) - (a.daysSinceFiling || 0),
                 assessedValue: (a, b) => (b.assessedValue || 0) - (a.assessedValue || 0),
+                // On Sheriff Sale cards by estimated value minus upset; cards without one go last.
+                estSpreadAsc: (a, b) => bySpread(a, b, 1),
+                estSpreadDesc: (a, b) => bySpread(a, b, -1),
                 // Newest court docket entry first; cases with no action date sink to the bottom.
                 latestActionDesc: (a, b) => latestActionTime(b) - latestActionTime(a),
                 // Sorts on the name the card actually shows, so the list reads
@@ -2949,6 +2961,7 @@
                     addressCounts,
                     sheriffKeys,
                     sheriffOutcomes,
+                    allCases,
                     emptyMessage: TRACK_VIEW
                         ? (allCases.length ? 'No tracked cards match these filters.' : `No tracked cards yet. Mark a ${COUNTY.label} card TRACK on the NJ Pipeline and it shows up here.`)
                         : (countyPick && !allCases.length
@@ -2956,6 +2969,7 @@
                             : 'No cases found. Upload a CSV to get started.')
                 };
                 renderCamdenCards(cases);
+                refreshCaseEstimates();
             } catch (e) {
                 grid.innerHTML = `<div class="no-results"><p>Error: ${e.message}</p></div>`;
             }
@@ -2976,9 +2990,10 @@
                 return parseInt(a) > 12 ? (b + '/' + a + '/' + c) : (a + '/' + b + '/' + c);
             }
             if (/^\d{6}$/.test(s)) {
-                const a = s.slice(0,2), b = s.slice(2,4), yy = s.slice(4,6);
+                // MOD-IV deed dates are YYMMDD ("161018" = 10/18/2016).
+                const yy = s.slice(0,2), mm = s.slice(2,4), dd = s.slice(4,6);
                 const yr = parseInt(yy) > 50 ? '19' + yy : '20' + yy;
-                return parseInt(a) > 12 ? (b + '/' + a + '/' + yr) : (a + '/' + b + '/' + yr);
+                return parseInt(mm) + '/' + parseInt(dd) + '/' + yr;
             }
             if (typeof d === 'number' && d > 1000000000) {
                 const dt = new Date(d);
@@ -3200,18 +3215,96 @@
             panel.querySelector('.sp-close').focus();
         }
 
+        // ---- Estimated value on On Sheriff Sale cards ----
+        // From the server (/api/<county>/case-estimates): assessed value × what nearby
+        // same-town homes sold for vs their assessments, indexed to today.
+        const caseEstimates = new Map();   // instrument # -> { value, low, high, error, compCount, town, indexedTo }
+        let caseEstimateTimer = null, caseEstimatePolls = 0;
+        function openSaleFor(c) {
+            const keys = camdenRenderContext && camdenRenderContext.sheriffKeys;
+            if (!keys) return null;
+            const k = getCaseSheriffKeys(c).find(x => keys.has(x));
+            return k ? keys.get(k) : null;
+        }
+        function estSpreadFor(c) {
+            const s = openSaleFor(c), e = caseEstimates.get(String(c.instrumentNumber));
+            return s && s.upset && e && e.value ? e.value - s.upset : null;
+        }
+        const money0 = v => '$' + Math.round(v).toLocaleString();
+        function saleValueRowHtml(c, sale) {
+            const e = caseEstimates.get(String(c.instrumentNumber));
+            const est = !e ? `<span title="Working it out from nearby sales">…</span>`
+                : e.value ? `<span title="${escHtml('Likely ' + money0(e.low) + '–' + money0(e.high) + ' · ' + e.compCount + ' nearby sales in ' + (e.town || 'town') + ', indexed to ' + e.indexedTo)}">${money0(e.value)}</span>`
+                : `<span title="${escHtml(e.error || 'No estimate')}" style="opacity:.6">n/a</span>`;
+            const spread = estSpreadFor(c);
+            const diff = spread == null ? '<span style="opacity:.6">—</span>'
+                : `<span style="color:${spread < 0 ? 'var(--danger, #b22222)' : 'var(--success, #1a7f37)'}">${spread < 0 ? '−' : ''}${money0(Math.abs(spread))}</span>`;
+            return `<div class="value-row" data-valrow="${escHtml(String(c.instrumentNumber))}">
+                <div class="value-item"><div class="value-amount">${est}</div><div class="value-label">Est. Value</div></div>
+                <div class="value-item"><div class="value-amount">${sale.upset ? money0(sale.upset) : '—'}</div><div class="value-label">Upset</div></div>
+                <div class="value-item"><div class="value-amount">${diff}</div><div class="value-label">Difference</div></div>
+                ${c.lastSaleDate ? `<div class="value-item"><div class="value-amount" style="font-size:0.85rem;">${formatSaleDate(c.lastSaleDate)}</div><div class="value-label">Sold Date</div></div>` : ''}
+            </div>`;
+        }
+        // Asks for every On Sheriff Sale card's estimate; the server works out missing
+        // ones in the background, so this asks again every few seconds until none are left.
+        async function refreshCaseEstimates() {
+            clearTimeout(caseEstimateTimer);
+            const ctx = camdenRenderContext;
+            if (!ctx || !ctx.allCases) return;
+            const byCounty = {};
+            for (const c of ctx.allCases) {
+                if (!openSaleFor(c)) continue;
+                const k = c._county || countyOfCase(c.instrumentNumber);
+                (byCounty[k] = byCounty[k] || []).push(String(c.instrumentNumber));
+            }
+            let pending = 0;
+            const changed = [];
+            await Promise.all(Object.entries(byCounty).map(async ([k, ids]) => {
+                try {
+                    const r = await fetch('/api/' + k + '/case-estimates', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': authToken }, body: JSON.stringify({ ids })
+                    });
+                    if (!r.ok) return;
+                    const out = await r.json();
+                    pending += out.pending || 0;
+                    for (const [inst, e] of Object.entries(out.estimates || {})) {
+                        const was = caseEstimates.get(inst);
+                        if (!was || was.computedAt !== e.computedAt) { caseEstimates.set(inst, e); changed.push(inst); }
+                    }
+                } catch (e) { /* try again on the next load */ }
+            }));
+            if (changed.length) {
+                const sortBy = document.getElementById('sortBy').value;
+                const typing = document.activeElement && document.getElementById('casesGrid')?.contains(document.activeElement)
+                    && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+                if (/^estSpread/.test(sortBy) && !typing && camdenMapSource) renderCamdenCards(camdenMapSource);
+                else {
+                    const cases = new Map(ctx.allCases.map(c => [String(c.instrumentNumber), c]));
+                    for (const inst of changed) {
+                        const row = document.querySelector(`.property-card[data-case="${CSS.escape(inst)}"] [data-valrow]`);
+                        const c = cases.get(inst), sale = c && openSaleFor(c);
+                        if (row && sale) row.outerHTML = saleValueRowHtml(c, sale);
+                    }
+                }
+            }
+            caseEstimatePolls = changed.length ? 0 : caseEstimatePolls + 1;
+            if (pending && caseEstimatePolls < 20) caseEstimateTimer = setTimeout(refreshCaseEstimates, 5000);
+        }
+
         // ---- On Sheriff Sale (still on the open list): same side panel, from the listing ----
         const openSaleRecords = new Map(); // county|sheriff # -> listing
-        function openSaleBadge(sale) {
+        function openSaleBadge(sale, inst) {
             const title = ['Sheriff sale scheduled' + (sale.salesDate ? ' for ' + sale.salesDate : ''), sale.status, sale.sheriffNumber && 'Sheriff # ' + sale.sheriffNumber].filter(Boolean).join(' · ');
             const inner = `<span class="sheriff-dot"></span>On Sheriff Sale${sale.salesDate ? `<span class="sheriff-flag-date">${escHtml(sale.salesDate)}</span>` : ''}`;
             if (!sale.sheriffNumber) return `<span class="sheriff-flag" title="${escHtml(title)}">${inner}</span>`;
             return `<button type="button" class="sheriff-flag" title="${escHtml(title)} · click for the details"
-                data-sale="${escHtml(sale.county + '|' + sale.sheriffNumber)}" onclick="event.stopPropagation(); openOpenSalePanel(this.dataset.sale)">${inner}</button>`;
+                data-sale="${escHtml(sale.county + '|' + sale.sheriffNumber)}" data-inst="${escHtml(String(inst || ''))}" onclick="event.stopPropagation(); openOpenSalePanel(this.dataset.sale, this.dataset.inst)">${inner}</button>`;
         }
-        function openOpenSalePanel(key) {
+        function openOpenSalePanel(key, inst) {
             const r = openSaleRecords.get(key);
             if (!r) return;
+            const est = inst ? caseEstimates.get(String(inst)) : null;
             const fact = (label, value) => value ? `<div class="sp-fact"><span>${label}</span><b>${escHtml(value)}</b></div>` : '';
             const money = v => v ? '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 }) : '';
             const phone = r.attorneyPhone ? `<div class="sp-fact"><span>Attorney phone</span><b><a href="tel:${escHtml(r.attorneyPhone.replace(/[^\d+]/g, ''))}">${escHtml(r.attorneyPhone)}</a></b></div>` : '';
@@ -3229,6 +3322,9 @@
                     ${fact('Sale date', r.salesDate)}
                     ${fact('Status', r.status)}
                     ${fact('Upset', money(r.upset))}
+                    ${est && est.value ? fact('Est. value', money(est.value) + ' (likely ' + money(est.low) + '–' + money(est.high) + ')') : ''}
+                    ${est && est.value && r.upset ? fact('Est. − upset', (est.value - r.upset < 0 ? '−' : '') + money(Math.abs(est.value - r.upset))) : ''}
+                    ${est && est.value ? `<p class="sp-note" style="margin:-2px 0 4px">Estimate: assessed value × what ${est.compCount} nearby homes in ${escHtml(est.town || 'town')} sold for vs their assessments, indexed to ${escHtml(est.indexedTo)} prices. It can't see condition.</p>` : ''}
                     ${fact('Plaintiff', r.plaintiff)}
                     ${fact('Plaintiff\u2019s attorney', r.attorney)}
                     ${phone}
@@ -3739,9 +3835,12 @@
                     </div>`;
             }
 
-            // Values row
+            // Values row. On Sheriff Sale cards: estimated value, upset and the gap
+            // instead of assessed / improvement / last sale.
             let valueRow = '';
-            if (c.assessedValue || c.lastSalePrice) {
+            if (onSheriffSale) {
+                valueRow = saleValueRowHtml(c, onSheriffSale);
+            } else if (c.assessedValue || c.lastSalePrice) {
                 valueRow = `<div class="value-row">
                     ${c.assessedValue ? `<div class="value-item"><div class="value-amount">$${c.assessedValue.toLocaleString()}</div><div class="value-label">Assessed</div></div>` : ''}
                     ${c.improvementValue ? `<div class="value-item"><div class="value-amount">$${c.improvementValue.toLocaleString()}</div><div class="value-label">Improvement</div></div>` : ''}
@@ -3773,7 +3872,7 @@
                             <div class="property-address${hasAddr ? ' copyable' : ''}"${copyAttrs}>${address}</div>
                             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
                                 ${wippUrl ? `<a href="${wippUrl}" target="_blank" rel="noopener" class="wipp-link" title="Open the WIPP tax lookup for ${town}">WIPP</a>` : ''}
-                                ${onSheriffSale ? openSaleBadge(onSheriffSale) : ''}
+                                ${onSheriffSale ? openSaleBadge(onSheriffSale, c.instrumentNumber) : ''}
                                 ${sheriffOutcome ? sheriffOutcomeBadge(sheriffOutcome) : ''}
                                 ${(() => { const info = defendantRecord(c); return info ? repeatDefendantBadge(info) : ''; })()}
                                 ${isRepeatAddress ? `<span class="repeat-flag" title="This address appears in ${repeatCount} cases"><span class="repeat-dot"></span>Repeat x${repeatCount}</span>` : ''}

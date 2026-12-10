@@ -53,7 +53,7 @@ const REO_BUILTIN_COLUMNS = [
 // The Sheriff Sale table's own layout: the sale, the numbers, and the plaintiff side.
 const SHERIFF_BUILTIN_COLUMNS = [
   ['address', false], ['sheriff', false], ['upset', false], ['plaintiff', false], ['debt', false], ['zest', false],
-  ['margin', false], ['contact', false], ['reach', false], ['followup', false], ['latest', false], ['time', true],
+  ['margin', false], ['estval', false], ['estspread', false], ['contact', false], ['reach', false], ['followup', false], ['latest', false], ['time', true],
   ['offer', true], ['owned', true], ['stage', false], ['court', false], ['logged', false], ['comments', false]
 ];
 const BUILTIN_IDS = new Set(BUILTIN_COLUMNS.map(([id]) => id));
@@ -780,7 +780,8 @@ function syncSheriffListing(p, found) {
     // For the Sheriff Sale / REO tables: who the plaintiff is and their attorney.
     plaintiff: String(l.plaintiff || '').trim(),
     attorney: String(l.attorney || '').trim(),
-    attorneyPhone: String(l.attorneyPhone || '').trim()
+    attorneyPhone: String(l.attorneyPhone || '').trim(),
+    parcel: String(l.parcelNumber || '').trim()   // "LOT 34, BLOCK 853": finds the parcel for the value estimate
   };
   const prev = p.sheriffAuto || {};
   const same = prev.saleDate === next.saleDate && prev.upset === next.upset && prev.status === next.status
@@ -788,7 +789,7 @@ function syncSheriffListing(p, found) {
     && (prev.outcome || '') === next.outcome && (prev.outcomeLabel || '') === next.outcomeLabel
     && (prev.outcomeDate || '') === next.outcomeDate
     && (prev.plaintiff || '') === next.plaintiff && (prev.attorney || '') === next.attorney
-    && (prev.attorneyPhone || '') === next.attorneyPhone;
+    && (prev.attorneyPhone || '') === next.attorneyPhone && (prev.parcel || '') === next.parcel;
   if (same) return false;
 
   const firstTime = !prev.saleDate && prev.upset == null;

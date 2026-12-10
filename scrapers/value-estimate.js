@@ -1,0 +1,222 @@
+// Estimated market value from nearby sales ("assessment-ratio comps").
+//
+// New Jersey assesses every parcel, but towns assess at different fractions of
+// market value and update rarely. Within one town, though, sale price ÷ assessed
+// value is fairly steady. So:
+//
+//   1. Find the subject parcel in the statewide MOD-IV parcel layer.
+//   2. Find nearby residential sales in the SAME town (towns assess differently).
+//   3. Bring each sale price up to today with FHFA's house price index for the
+//      Camden, NJ metro division (Camden, Burlington, Gloucester counties); the
+//      parcel layer's sales trail by a year or more.
+//   4. Estimate = subject's assessed value × median(adjusted price ÷ assessed).
+//      The 25th-75th percentile of those ratios gives the range.
+//
+// Sources: NJGIN Parcels and MOD-IV Composite (public, no key) and FHFA's
+// quarterly all-transactions HPI (public CSV).
+
+const fs = require('fs').promises;
+
+const PARCELS_URL = 'https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/arcgis/rest/services/Parcels_Composite_NJ_WM/FeatureServer/0/query';
+const HPI_URL = 'https://www.fhfa.gov/hpi/download/quarterly_datasets/hpi_at_metro.csv';
+const HPI_CBSA = '15804';                 // Camden, NJ (MSAD)
+const HPI_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const COUNTY_PREFIX = { camden: '04', burlington: '03' };   // PCL_MUN starts with the county code
+
+const RADII_M = [800, 1600, 3200];        // widen until there are enough sales
+const MIN_COMPS = 5;
+const MIN_PRICE = 25000;                  // below this it's a nominal / family transfer
+const SALE_YEARS = 3;                     // look back this many deed years from the newest in the layer
+const FIELDS = 'PCL_MUN,MUN_NAME,PCLBLOCK,PCLLOT,PCLQCODE,PROP_LOC,PROP_CLASS,NET_VALUE,SALE_PRICE,DEED_DATE,SALES_CODE,BLDG_DESC,YR_CONSTR';
+
+async function getJson(url, params) {
+  const qs = new URLSearchParams({ f: 'json', ...params });
+  const r = await fetch(url + '?' + qs.toString(), { signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error(`Parcel service answered ${r.status}`);
+  const j = await r.json();
+  if (j.error) throw new Error(`Parcel service: ${j.error.message || 'error'}`);
+  return j;
+}
+const sq = s => String(s).replace(/'/g, "''");
+
+// "161018" (YYMMDD) -> { y: 2016, m: 10, d: 18, iso: '2016-10-18' }
+function deedDate(s) {
+  const m = String(s || '').match(/^(\d{2})(\d{2})(\d{2})$/);
+  if (!m) return null;
+  const yy = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const y = yy + (yy > 50 ? 1900 : 2000);
+  return { y, m: mo, d, iso: `${y}-${m[2]}-${m[3]}` };
+}
+
+// Polygon -> [lon, lat] (average of the outer ring; fine at parcel scale).
+function centroid(geom) {
+  const ring = geom && geom.rings && geom.rings[0];
+  if (!ring || !ring.length) return null;
+  let x = 0, y = 0;
+  for (const [px, py] of ring) { x += px; y += py; }
+  return [x / ring.length, y / ring.length];
+}
+function metersBetween([lon1, lat1], [lon2, lat2]) {
+  const R = 6371000, toR = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toR, dLon = (lon2 - lon1) * toR;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toR) * Math.cos(lat2 * toR) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// ---- FHFA index ------------------------------------------------------------
+let hpiMemo = null;
+async function loadHpi(cacheFile) {
+  if (hpiMemo && Date.now() - hpiMemo.fetchedAt < HPI_MAX_AGE_MS) return hpiMemo;
+  try {
+    const cached = JSON.parse(await fs.readFile(cacheFile, 'utf8'));
+    if (Date.now() - cached.fetchedAt < HPI_MAX_AGE_MS) return (hpiMemo = cached);
+  } catch (e) { /* no cache yet */ }
+  const r = await fetch(HPI_URL, { signal: AbortSignal.timeout(60000) });
+  if (!r.ok) throw new Error(`FHFA index download failed (${r.status})`);
+  const text = await r.text();
+  const index = {};
+  for (const line of text.split(/\r?\n/)) {
+    // "Camden, NJ (MSAD)",15804,2026,3,382.48,( 2.60)
+    const m = line.match(/^"[^"]*",(\d+),(\d{4}),(\d),([\d.]+)/);
+    if (m && m[1] === HPI_CBSA) index[`${m[2]}Q${m[3]}`] = Number(m[4]);
+  }
+  const keys = Object.keys(index).sort();
+  if (!keys.length) throw new Error('FHFA index had no Camden metro rows');
+  hpiMemo = { fetchedAt: Date.now(), index, latest: keys[keys.length - 1] };
+  try { await fs.writeFile(cacheFile, JSON.stringify(hpiMemo)); } catch (e) { /* cache is optional */ }
+  return hpiMemo;
+}
+// Growth factor from a sale's quarter to the newest quarter.
+function hpiFactor(hpi, y, m) {
+  const q = `${y}Q${Math.ceil(m / 3)}`;
+  const from = hpi.index[q];
+  return from ? hpi.index[hpi.latest] / from : null;
+}
+
+// ---- Subject parcel ----------------------------------------------------------
+const STREET_WORDS = { AVE: 'AVENUE', ST: 'STREET', RD: 'ROAD', DR: 'DRIVE', LN: 'LANE', CT: 'COURT', PL: 'PLACE', BLVD: 'BOULEVARD', TER: 'TERRACE', CIR: 'CIRCLE' };
+function townWords(s) {
+  return new Set(String(s || '').toUpperCase().split(/[^A-Z]+/).filter(w => w.length > 2 && !['TWP', 'TOWNSHIP', 'BORO', 'BOROUGH', 'CITY', 'NJ'].includes(w)));
+}
+// Among several parcels, the one whose town shares a word with the address.
+function pickByTown(features, town) {
+  if (features.length <= 1) return features[0] || null;
+  const words = townWords(town);
+  const hits = features.filter(f => [...townWords(f.attributes.MUN_NAME)].some(w => words.has(w)));
+  const muns = new Set((hits.length ? hits : features).map(f => f.attributes.PCL_MUN));
+  return muns.size === 1 ? (hits[0] || features[0]) : null;
+}
+function parseParcelText(s) {
+  const t = String(s || '').toUpperCase();
+  const b = t.match(/BLOCK\s*([\w.]+)/), l = t.match(/LOT\s*([\w.]+)/);
+  return b && l ? { block: b[1].replace(/\.$/, ''), lot: l[1].replace(/\.$/, '') } : null;
+}
+
+// hints: { address, town, block, lot }
+async function findSubject(county, hints) {
+  const prefix = COUNTY_PREFIX[county];
+  if (!prefix) throw new Error('No parcel data for this county');
+  const base = { outFields: FIELDS, returnGeometry: 'true', outSR: '4326' };
+  if (hints.block && hints.lot) {
+    const j = await getJson(PARCELS_URL, { ...base, where: `PCL_MUN LIKE '${prefix}%' AND PCLBLOCK='${sq(hints.block)}' AND PCLLOT='${sq(hints.lot)}'` });
+    const hit = pickByTown(j.features || [], hints.town || hints.address);
+    if (hit) return { feature: hit, via: 'block / lot' };
+  }
+  const street = String(hints.address || '').split(',')[0].toUpperCase().trim();
+  const m = street.match(/^(\d+[A-Z]?)\s+(.+)$/);
+  if (!m) return null;
+  const words = m[2].split(/\s+/).map(w => STREET_WORDS[w] || w);
+  // House number + first street word; the rest varies (AVE / AVENUE, N / NORTH).
+  const first = words.find(w => !['N', 'S', 'E', 'W', 'NORTH', 'SOUTH', 'EAST', 'WEST'].includes(w)) || words[0];
+  const j = await getJson(PARCELS_URL, { ...base, where: `PCL_MUN LIKE '${prefix}%' AND PROP_LOC LIKE '${sq(m[1])} %${sq(first)}%'` });
+  const feats = (j.features || []).filter(f => String(f.attributes.PROP_LOC || '').toUpperCase().startsWith(m[1] + ' '));
+  const hit = pickByTown(feats, hints.town || String(hints.address || '').split(',').slice(1).join(' '));
+  return hit ? { feature: hit, via: 'address' } : null;
+}
+
+// ---- Estimate ----------------------------------------------------------------
+function quantile(sorted, p) {
+  if (!sorted.length) return null;
+  const i = (sorted.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
+}
+const round = (n, to = 1000) => Math.round(n / to) * to;
+
+async function estimateValue({ county, address, town, block, lot, hpiCacheFile }) {
+  const subject = await findSubject(county, { address, town, block, lot });
+  if (!subject) return { error: 'Couldn’t find this address in the state parcel records' };
+  const s = subject.feature.attributes;
+  const at = centroid(subject.feature.geometry);
+  if (!s.NET_VALUE || s.NET_VALUE < 1000) return { error: 'The parcel has no assessed value on file', subject: subjectOut(s, subject.via) };
+  if (!at) return { error: 'The parcel has no map shape to search around', subject: subjectOut(s, subject.via) };
+  const hpi = await loadHpi(hpiCacheFile);
+
+  // The newest deed year in this town decides the look-back window.
+  const newest = await getJson(PARCELS_URL, {
+    where: `PCL_MUN='${sq(s.PCL_MUN)}' AND SALE_PRICE>=${MIN_PRICE} AND DEED_DATE LIKE '2%'`,
+    outFields: 'DEED_DATE', orderByFields: 'DEED_DATE DESC', resultRecordCount: '1', returnGeometry: 'false'
+  });
+  const newestYear = deedDate(((newest.features || [])[0] || {}).attributes?.DEED_DATE)?.y || new Date().getFullYear() - 1;
+  const years = Array.from({ length: SALE_YEARS }, (_, i) => String((newestYear - i) % 100).padStart(2, '0'));
+
+  let comps = [], radius = null;
+  for (const r of RADII_M) {
+    const j = await getJson(PARCELS_URL, {
+      where: `PCL_MUN='${sq(s.PCL_MUN)}' AND PROP_CLASS='2' AND SALE_PRICE>=${MIN_PRICE} AND NET_VALUE>=10000 AND (${years.map(y => `DEED_DATE LIKE '${y}%'`).join(' OR ')})`,
+      geometry: `${at[0]},${at[1]}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
+      distance: String(r), units: 'esriSRUnit_Meter', outFields: FIELDS, returnGeometry: 'true', outSR: '4326', resultRecordCount: '500'
+    });
+    comps = (j.features || []).filter(f => !(f.attributes.PCLBLOCK === s.PCLBLOCK && f.attributes.PCLLOT === s.PCLLOT))
+      .map(f => compOut(f, at, hpi)).filter(Boolean);
+    radius = r;
+    if (trim(comps).length >= MIN_COMPS) break;
+  }
+  const used = trim(comps);
+  if (used.length < 3) return { error: `Only ${used.length} usable sale${used.length === 1 ? '' : 's'} nearby in ${s.MUN_NAME}`, subject: subjectOut(s, subject.via) };
+  const ratios = used.map(c => c.ratio).sort((a, b) => a - b);
+  const mid = quantile(ratios, 0.5);
+  return {
+    value: round(s.NET_VALUE * mid),
+    low: round(s.NET_VALUE * quantile(ratios, 0.25)),
+    high: round(s.NET_VALUE * quantile(ratios, 0.75)),
+    ratio: Math.round(mid * 1000) / 1000,
+    compCount: used.length,
+    radiusM: radius,
+    saleYears: [Number('20' + years[years.length - 1]), Number('20' + years[0])],
+    indexedTo: hpi.latest,
+    subject: subjectOut(s, subject.via),
+    comps: used.sort((a, b) => a.distanceM - b.distanceM).slice(0, 12).map(({ ratio, ...c }) => c),
+    computedAt: new Date().toISOString()
+  };
+}
+
+// Drops outliers: anything below half or above double the middle ratio is
+// almost always a non-market sale (sheriff deed, family, bulk) or a teardown.
+function trim(comps) {
+  if (comps.length < 3) return comps;
+  const mid = quantile(comps.map(c => c.ratio).sort((a, b) => a - b), 0.5);
+  return comps.filter(c => c.ratio >= mid / 2 && c.ratio <= mid * 2);
+}
+function compOut(f, at, hpi) {
+  const a = f.attributes;
+  const d = deedDate(a.DEED_DATE);
+  if (!d || !a.NET_VALUE) return null;
+  const factor = hpiFactor(hpi, d.y, d.m);
+  if (!factor) return null;
+  const adjusted = a.SALE_PRICE * factor;
+  const c = centroid(f.geometry);
+  return {
+    address: String(a.PROP_LOC || '').trim(), saleDate: d.iso, salePrice: a.SALE_PRICE,
+    adjustedPrice: round(adjusted, 100), assessed: a.NET_VALUE, bldg: a.BLDG_DESC || '', yearBuilt: a.YR_CONSTR || null,
+    distanceM: c ? Math.round(metersBetween(at, c)) : null, ratio: adjusted / a.NET_VALUE
+  };
+}
+function subjectOut(a, via) {
+  return {
+    address: String(a.PROP_LOC || '').trim(), town: a.MUN_NAME, munCode: a.PCL_MUN, block: a.PCLBLOCK, lot: a.PCLLOT,
+    assessed: a.NET_VALUE, bldg: a.BLDG_DESC || '', yearBuilt: a.YR_CONSTR || null, propClass: a.PROP_CLASS, via
+  };
+}
+
+module.exports = { estimateValue, deedDate, parseParcelText, loadHpi };

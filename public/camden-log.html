@@ -485,6 +485,15 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .ct-hist .visit-row { font-size: 12.5px; }
 .reach-form select { padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface); max-width: 260px; }
 .modal.xwide { width: min(760px, 100%); }
+.est-box { background: var(--bg); border: 1px solid var(--hairline); border-radius: var(--radius); padding: 12px 14px; }
+.est-box .big { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; margin-bottom: 6px; }
+.est-box .big b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.est-box .big span { color: var(--ink-2); font-size: 12.5px; }
+.est-box .how { font-size: 12px; color: var(--ink-3); margin: 4px 0 8px; }
+.est-box table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.est-box th { text-align: left; color: var(--ink-3); font-weight: 600; padding: 3px 6px 3px 0; border-bottom: 1px solid var(--hairline); }
+.est-box td { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--hairline); white-space: nowrap; }
+.est-box td.r, .est-box th.r { text-align: right; }
 .reo-banner { margin: 10px 0 0; padding: 10px 12px; border: 1px dashed var(--stage-color, var(--st-reo)); border-radius: var(--radius); font-size: 13px; background: var(--surface); }
 .reo-banner ul { margin: 6px 0 0; padding-left: 18px; }
 .reo-banner li { margin: 3px 0; }
@@ -905,6 +914,42 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     followup: { label: "Next follow-up", get: p => p.reachFollowUp || null, html: p => p.reachFollowUp ? '<span class="' + (p.reachFollowUp <= todayYmd() ? "due" : "") + '">' + esc(ymd(p.reachFollowUp)) + "</span>" : addHint(), edit: { kind: "date", field: "reachFollowUp" } },
     contact: { label: "Plaintiff contact", cls: "trunc", get: p => p.plaintiffContact, html: p => contactCell(p), edit: { kind: "area", field: "plaintiffContact" } }
   });
+  // Estimated value from nearby same-town sales (server: scrapers/value-estimate.js).
+  Object.assign(BUILTINS, {
+    estval: { label: "Est. value", cls: "r num", get: p => estOf(p) ? estOf(p).value : null, html: p => estCell(p) },
+    estspread: { label: "Est. − upset", cls: "r num", get: p => estSpread(p), html: p => { const v = estSpread(p); return v == null ? '<span class="muted">—</span>' : '<span class="' + (v < 0 ? "money-neg" : "money-pos") + '">' + money(v) + "</span>"; } }
+  });
+  function estOf(p) { const e = p.valueEstimate; return e && !e.error && e.value ? e : null; }
+  function estSpread(p) { const e = estOf(p); return e && p.upsetPrice != null ? e.value - p.upsetPrice : null; }
+  function estCell(p) {
+    const e = p.valueEstimate;
+    if (estOf(p)) return '<span title="' + esc("Likely " + money(e.low) + "–" + money(e.high) + " · " + e.compCount + " sales in " + (e.subject && e.subject.town || "town") + ", indexed to " + e.indexedTo) + '">' + money(e.value) + "</span>";
+    if (e && e.error) return '<span class="muted" title="' + esc(e.error) + '">n/a</span>';
+    return p.stage === "sheriff" ? '<span class="muted" title="Working it out from nearby sales…">…</span>' : '<span class="muted">—</span>';
+  }
+  function estimateHtml(p) {
+    const e = p.valueEstimate;
+    const btn = '<button class="btn small" data-reestimate>' + (e ? "Recalculate" : "Estimate now") + "</button>";
+    if (!e) return '<div class="est-box"><div class="how">Working it out from nearby sales. It fills in on its own in a moment.</div>' + btn + "</div>";
+    const s = e.subject || {};
+    const subj = s.address ? "Matched parcel: " + esc(s.address) + ", " + esc(s.town) + " · block " + esc(s.block) + " lot " + esc(s.lot) +
+      " · assessed " + money(s.assessed) + (s.bldg ? " · " + esc(s.bldg) : "") + (s.yearBuilt ? " · built " + esc(s.yearBuilt) : "") : "";
+    if (e.error) return '<div class="est-box"><div><b>No estimate:</b> ' + esc(e.error) + "</div>" + (subj ? '<div class="how">' + subj + "</div>" : "") + btn + "</div>";
+    const mi = m => m == null ? "" : (m / 1609.34 < 0.1 ? "<0.1" : (m / 1609.34).toFixed(1)) + " mi";
+    return '<div class="est-box">' +
+      '<div class="big"><b>' + money(e.value) + "</b><span>likely " + money(e.low) + " – " + money(e.high) + "</span>" +
+        (p.upsetPrice != null ? '<span>vs upset ' + money(p.upsetPrice) + ': <b class="' + (e.value - p.upsetPrice < 0 ? "money-neg" : "money-pos") + '" style="font-size:13px">' + money(e.value - p.upsetPrice) + "</b></span>" : "") + "</div>" +
+      '<div class="how">Assessed value × what nearby homes in ' + esc(s.town) + " sold for relative to their assessments (" + e.ratio + "×), from " + e.compCount +
+        " sales within " + mi(e.radiusM) + " in " + e.saleYears[0] + "–" + e.saleYears[1] + ", brought up to " + esc(e.indexedTo) +
+        " prices with FHFA’s Camden metro index. It can’t see condition, so check the Zestimate and the house. Calculated " + esc(fmtDate(e.computedAt)) + ".</div>" +
+      (subj ? '<div class="how">' + subj + "</div>" : "") +
+      '<details><summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--accent-ink)">Closest sales (' + (e.comps || []).length + ")</summary>" +
+        '<table><thead><tr><th>Address</th><th>Sold</th><th class="r">Price</th><th class="r">Today</th><th class="r">Assessed</th><th>Type</th><th class="r">Away</th></tr></thead><tbody>' +
+        (e.comps || []).map(c => "<tr><td>" + esc(c.address) + "</td><td>" + esc(ymd(c.saleDate)) + '</td><td class="r">' + money(c.salePrice) + '</td><td class="r">' + money(c.adjustedPrice) +
+          '</td><td class="r">' + money(c.assessed) + "</td><td>" + esc(c.bldg) + '</td><td class="r">' + mi(c.distanceM) + "</td></tr>").join("") +
+        "</tbody></table></details>" +
+      '<div style="margin-top:8px">' + btn + "</div></div>";
+  }
   // "12/03/2026" -> "2026-12-03"
   function usToYmd(s) { const m = String(s || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? m[3] + "-" + m[1].padStart(2, "0") + "-" + m[2].padStart(2, "0") : ""; }
   const isBuyback = p => !!(p.sheriffAuto && p.sheriffAuto.outcome === "BUYBACK");
@@ -1605,6 +1650,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
           (p.oneDriveLink ? '<a href="' + esc(p.oneDriveLink) + '" target="_blank" rel="noopener" class="linkish">Open OneDrive folder ↗</a>' : "") +
         "</div>" +
         '<div class="meta-row"><span class="stamp">' + (p.loggedBy ? avatar(p.loggedBy) + "Logged by <b>" + esc(p.loggedBy) + "</b> " : "Logged ") + esc(fmtDate(p.loggedAt || p.createdAt)) + "</span>" + signoff + "</div>" +
+        (p.stage === "sheriff" || p.valueEstimate ? '<div class="section"><h3>Estimated value</h3>' + estimateHtml(p) + "</div>" : "") +
         (showReo
           ? '<div class="section"><h3>Plaintiff</h3><div class="grid two">' +
               textField(p, "plaintiff", "Plaintiff (owner now)", { ph: plaintiffOf(p) || "Lender / servicer", hint: !p.plaintiff && plaintiffOf(p) ? "Blank shows the sheriff sale / court plaintiff: " + esc(plaintiffOf(p)) : "" }) +
@@ -2402,6 +2448,13 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       if (t.closest("[data-addvisit]")) {
         const by = visitBy || (me && me.user);
         return patch(p.id, { addVisit: { by, date: $("dvDate").value, note: $("dvNote").value } }).then(np => { if (np) toast("Visit logged for " + by); });
+      }
+      if (t.closest("[data-reestimate]")) {
+        if (!needMe()) return;
+        const b = t.closest("[data-reestimate]"); b.disabled = true; b.textContent = "Calculating…";
+        api("POST", LOG_API + "/properties/" + p.id + "/estimate").then(r => { replaceProperty(r.property); renderAll(); renderDrawer(); toast(estOf(r.property) ? "Estimated " + money(r.property.valueEstimate.value) : (r.property.valueEstimate.error || "No estimate")); })
+          .catch(err => { toast(err.message, true); renderDrawer(); });
+        return;
       }
       const rm = t.closest("[data-rmethod]");
       if (rm) { reachMethod = rm.dataset.rmethod; drawer.querySelectorAll("[data-rmethod]").forEach(b => b.className = b === rm ? "on Yes" : ""); return; }
