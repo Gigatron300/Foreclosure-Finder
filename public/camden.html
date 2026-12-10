@@ -3993,7 +3993,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         }
         // The tags a card shows: its own tags plus the grey ones from the Camden Log
         // (c.log comes with the card data). Used by the Tag filter.
-        const LOG_TAG_FOR_STAGE = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK' };
+        const LOG_TAG_FOR_STAGE = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK', reo: 'REO' };
         // A card's Log entry, from the live log index (re-read every 10s and when the
         // log saves), the same source as the card's pills. c.log is only as fresh as the
         // last full data load, so it's used just until the index exists.
@@ -4333,7 +4333,7 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         // tagged TRACK shows on Camden Track.
         // The log's Pursue / Under Contract / Pass shows as a locked pill (no ✕); clicking
         // it opens the property in the Camden Log, which is the only place to change it.
-        const LOG_STATUS_PILL = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK' };
+        const LOG_STATUS_PILL = { pursue: 'PURSUE', uc: 'UNDER CONTRACT', pass: 'PASS', track: 'TRACK', reo: 'REO' };
         function logStatusPillHtml(instrumentNumber) {
             const hit = logIndex && logIndex[instrumentNumber];
             if (!hit) return '';

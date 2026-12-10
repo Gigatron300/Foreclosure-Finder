@@ -10,10 +10,12 @@
 const fs = require('fs').promises;
 const crypto = require('crypto');
 
-const STAGES = ['log', 'review', 'pursue', 'track', 'uc', 'pass'];
+// reo: sheriff sale / plaintiff-owned (bank-owned) properties. Its own column
+// layout (REO_BUILTIN_COLUMNS) and a reach-out log in place of visits.
+const STAGES = ['log', 'review', 'pursue', 'track', 'reo', 'uc', 'pass'];
 const STAGE_NAMES = {
   log: 'Log', review: 'To Review', pursue: 'Pursue',
-  track: 'Continue to Track', uc: 'Under Contract', pass: 'Pass'
+  track: 'Continue to Track', reo: 'REO / Sheriff', uc: 'Under Contract', pass: 'Pass'
 };
 const PURSUE_VALUES = ['', 'Yes', 'Maybe', 'No'];
 
@@ -22,8 +24,12 @@ const DEFAULT_SETTINGS = { sellingPct: 0.05, renoDefault: 10000 };
 // Fields anyone with an identity may edit, and how each is cleaned.
 const TEXT_FIELDS = {
   address: 300, timeSensitivity: 300, lienType: 80, visitDate: 80, docket: 40,
-  sheriffSaleDate: 80, oneDriveLink: 2000, passReason: 2000
+  sheriffSaleDate: 80, oneDriveLink: 2000, passReason: 2000,
+  plaintiff: 300, plaintiffContact: 2000
 };
+// YYYY-MM-DD dates; '' clears.
+const DATE_FIELDS = ['plaintiffOwnedDate', 'reachFollowUp'];
+const REACH_METHODS = ['Email', 'Call', 'Voicemail', 'Text', 'Letter', 'Other'];
 const NUMBER_FIELDS = ['debt', 'zestimate', 'worstCaseDebt', 'renoOverride', 'offerNet', 'upsetPrice'];
 
 // ---- Columns ----------------------------------------------------------------
@@ -36,13 +42,21 @@ const BUILTIN_COLUMNS = [
   ['acq', false], ['stage', false], ['lien', false], ['court', false],
   ['logged', false], ['signoff', false], ['comments', false]
 ];
+// The REO / Sheriff table's own layout: plaintiff, upset at the sale, when the
+// plaintiff took it, the plaintiff's contact info and the reach-out log.
+const REO_BUILTIN_COLUMNS = [
+  ['address', false], ['owned', false], ['plaintiff', false], ['upset', false], ['reach', false], ['followup', false],
+  ['contact', false], ['sheriff', false], ['latest', false], ['zest', false], ['offer', true], ['stage', false],
+  ['court', false], ['logged', false], ['comments', false]
+];
 const BUILTIN_IDS = new Set(BUILTIN_COLUMNS.map(([id]) => id));
+const REO_BUILTIN_IDS = new Set(REO_BUILTIN_COLUMNS.map(([id]) => id));
 const CUSTOM_TYPES = ['text', 'number', 'money', 'date', 'dropdown', 'person', 'checkbox', 'link'];
 const MAX_CUSTOM_COLUMNS = 40;
 
-function cleanColumnDef(c) {
+function cleanColumnDef(c, builtinIds = BUILTIN_IDS) {
   if (!c || typeof c !== 'object') return null;
-  if (BUILTIN_IDS.has(c.id)) {
+  if (builtinIds.has(c.id)) {
     const out = { id: c.id };
     if (c.hidden && c.id !== 'address') out.hidden = true;
     const label = cleanText(c.label, 60);
@@ -65,23 +79,26 @@ function cleanColumnDef(c) {
 }
 
 // Stored layout plus any built-in column added since it was saved, address first.
-function normalizeColumns(list) {
+// set 'reo' is the REO / Sheriff table's layout; anything else is the shared one.
+function normalizeColumns(list, set) {
+  const builtins = set === 'reo' ? REO_BUILTIN_COLUMNS : BUILTIN_COLUMNS;
+  const builtinIds = set === 'reo' ? REO_BUILTIN_IDS : BUILTIN_IDS;
   const out = [];
   const have = new Set();
   let customCount = 0;
   for (const raw of Array.isArray(list) ? list : []) {
-    const c = cleanColumnDef(raw);
+    const c = cleanColumnDef(raw, builtinIds);
     if (!c || have.has(c.id)) continue;
     if (c.custom && ++customCount > MAX_CUSTOM_COLUMNS) continue;
     have.add(c.id);
     out.push(c);
   }
   if (!have.has('address')) { out.unshift({ id: 'address' }); have.add('address'); }
-  BUILTIN_COLUMNS.forEach(([id, hidden], i) => {
+  builtins.forEach(([id, hidden], i) => {
     if (have.has(id)) return;
     const def = hidden ? { id, hidden: true } : { id };
     // Slot a new built-in in after the built-in that precedes it by default.
-    const prev = BUILTIN_COLUMNS.slice(0, i).reverse().find(([pid]) => have.has(pid));
+    const prev = builtins.slice(0, i).reverse().find(([pid]) => have.has(pid));
     const at = prev ? out.findIndex(c => c.id === prev[0]) + 1 : out.length;
     out.splice(at, 0, def);
     have.add(id);
@@ -265,6 +282,8 @@ function blankProperty(fields = {}) {
     custom: {},
     oneDriveLink: '', visitDate: '',
     sheriffSaleDate: '', upsetPrice: null,
+    plaintiff: '', plaintiffOwnedDate: '', plaintiffContact: '', reachFollowUp: '',
+    reachOuts: [], // REO: [{ id, date: 'YYYY-MM-DD', method, by, who, note, at }]
     sheriffAuto: null, // last values copied from the Sheriff Sales (CivilView) data
     caseLink: null,
     rank: null, // manual (dragged) order; lower is higher up
@@ -318,6 +337,7 @@ class CamdenLogStore {
     data.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
     data.properties = data.properties || {};
     data.columns = normalizeColumns(data.columns);
+    data.reoColumns = normalizeColumns(data.reoColumns, 'reo');
     for (const p of Object.values(data.properties)) { migrateVisits(p); migrateGoBack(p); migrateAssignments(p); }
     return data;
   }
@@ -427,6 +447,37 @@ function applyPatch(p, patch, by, ctx = {}) {
       addHistory(p, by, `Removed visit: ${v.by || '?'}${v.date ? ` on ${Number(vm)}/${Number(vd)}/${vy}` : ''}`);
       changed.push('visits');
     }
+  }
+  // REO reach-out log: every email / call to the plaintiff, stamped with who logged it.
+  p.reachOuts = Array.isArray(p.reachOuts) ? p.reachOuts : [];
+  if (patch.addReachOut && typeof patch.addReachOut === 'object') {
+    const r = patch.addReachOut;
+    const method = REACH_METHODS.includes(r.method) ? r.method : null;
+    if (!method) return 'Pick how you reached out';
+    const who = String(r.by || by).toUpperCase();
+    if (!users.includes(who)) return 'Pick who reached out';
+    const date = r.date ? String(r.date) : todayISO();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return 'Reach-out date must be a date';
+    const entry = { id: newId(), date, method, by: who, who: cleanText(r.who, 200), note: cleanText(r.note, 3000), loggedBy: by, at: new Date().toISOString() };
+    p.reachOuts.push(entry);
+    const [y, mo, d] = date.split('-');
+    addHistory(p, by, `${method} logged: ${who} on ${Number(mo)}/${Number(d)}/${y}${entry.who ? ` to ${entry.who}` : ''}`);
+    changed.push('reachOuts');
+  }
+  if (patch.removeReachOut) {
+    const r = p.reachOuts.find(x => x.id === String(patch.removeReachOut));
+    if (r) {
+      if (r.loggedBy !== by && r.by !== by && !ctx.reviewer) return 'You can only remove your own reach-outs';
+      p.reachOuts = p.reachOuts.filter(x => x !== r);
+      addHistory(p, by, `Removed ${r.method} on ${r.date}`);
+      changed.push('reachOuts');
+    }
+  }
+  for (const field of DATE_FIELDS) {
+    if (!(field in patch)) continue;
+    const v = patch[field] ? String(patch[field]).trim() : '';
+    if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return 'That must be a date';
+    if ((p[field] || '') !== v) { p[field] = v; changed.push(field); }
   }
   if (patch.custom && typeof patch.custom === 'object') {
     for (const [colId, value] of Object.entries(patch.custom)) {
@@ -644,13 +695,19 @@ function syncSheriffListing(p, found) {
     // Set when the sale has left the open list (see scrapers/sheriff-outcomes.js).
     outcome: l.outcome || '',
     outcomeLabel: l.outcomeLabel || '',
-    outcomeDate: l.outcomeDate || ''
+    outcomeDate: l.outcomeDate || '',
+    // For the REO / Sheriff table: who the plaintiff is and their attorney.
+    plaintiff: String(l.plaintiff || '').trim(),
+    attorney: String(l.attorney || '').trim(),
+    attorneyPhone: String(l.attorneyPhone || '').trim()
   };
   const prev = p.sheriffAuto || {};
   const same = prev.saleDate === next.saleDate && prev.upset === next.upset && prev.status === next.status
     && prev.url === next.url && prev.matchedBy === next.matchedBy
     && (prev.outcome || '') === next.outcome && (prev.outcomeLabel || '') === next.outcomeLabel
-    && (prev.outcomeDate || '') === next.outcomeDate;
+    && (prev.outcomeDate || '') === next.outcomeDate
+    && (prev.plaintiff || '') === next.plaintiff && (prev.attorney || '') === next.attorney
+    && (prev.attorneyPhone || '') === next.attorneyPhone;
   if (same) return false;
 
   const firstTime = !prev.saleDate && prev.upset == null;
@@ -673,7 +730,7 @@ function syncSheriffListing(p, found) {
 module.exports = {
   buildSheriffMatcher, syncSheriffListing, docketKey, cleanListingStreet, migrateVisits,
   SIGNOFF_STAGES, signOffGate, migrateGoBack, goBackFromText, nextBottomRank,
-  STAGES, STAGE_NAMES, PURSUE_VALUES, DEFAULT_SETTINGS, CUSTOM_TYPES, MAX_CUSTOM_COLUMNS, normalizeColumns,
+  STAGES, STAGE_NAMES, PURSUE_VALUES, REACH_METHODS, DEFAULT_SETTINGS, CUSTOM_TYPES, MAX_CUSTOM_COLUMNS, normalizeColumns,
   CamdenLogStore, blankProperty, applyPatch, moveToStage, addHistory,
   cleanText, cleanNumber, cleanPct, streetKey, buildCaseMatcher, courtSummary, newId
 };

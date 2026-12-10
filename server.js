@@ -25,7 +25,7 @@ const {
   CamdenLogStore, STAGES: CAMDEN_LOG_STAGES, STAGE_NAMES: CAMDEN_LOG_STAGE_NAMES,
   blankProperty, applyPatch, addHistory: addCamdenLogHistory, cleanPct, cleanNumber, normalizeColumns,
   streetKey: camdenStreetKey, buildCaseMatcher, courtSummary, newId: camdenLogId, nextBottomRank,
-  buildSheriffMatcher, syncSheriffListing, SIGNOFF_STAGES, signOffGate
+  buildSheriffMatcher, syncSheriffListing, SIGNOFF_STAGES, signOffGate, REACH_METHODS
 } = require('./scrapers/camden-log');
 const { importWorkbook: importCamdenWorkbook } = require('./scrapers/camden-log-import');
 const sheriffOutcomes = require('./scrapers/sheriff-outcomes');
@@ -2172,7 +2172,7 @@ async function syncCamdenLogSheriffSales(county = CAMDEN) {
   // list wins when a property is on both.
   const offList = (await resolvedSheriffOutcomes(county)).map(o => ({
     county: county.label, courtCase: o.courtCase, address: o.street, city: o.city,
-    salesDate: o.salesDate, debtAmount: o.upset, status: o.currentStatus || o.outcome.status,
+    salesDate: o.salesDate, debtAmount: o.upset, status: o.currentStatus || o.outcome.status, plaintiff: o.plaintiff,
     sheriffNumber: o.sheriffNumber, detailUrl: o.detailUrl,
     outcome: o.outcome.key, outcomeLabel: o.outcome.label, outcomeDate: o.outcome.date
   }));
@@ -2466,6 +2466,8 @@ app.get(COUNTY_API + '/log', async (req, res) => {
       signoffStages: SIGNOFF_STAGES,
       pinUsers: Object.keys(TRACKER_PINS),
       columns: data.columns,
+      reoColumns: data.reoColumns,
+      reachMethods: REACH_METHODS,
       stages: CAMDEN_LOG_STAGES.map(id => ({ id, name: CAMDEN_LOG_STAGE_NAMES[id] })),
       properties: Object.values(data.properties).map(p => withCourt(p, match))
     });
@@ -2482,7 +2484,7 @@ app.post(COUNTY_API + '/log/properties', requireTracker, async (req, res) => {
     const p = blankProperty({ loggedBy: req.tracker.user, loggedAt: now });
     const { stage: _stage, pursue: _pursue, comment: _comment, allowDuplicate: _dup, ...fields } = body;
     const ctxData = await county.logStore.read();
-    const err = applyPatch(p, fields, req.tracker.user, { users: TRACKER_USERS, columns: ctxData.columns, signers: TRACKER_SIGNERS });
+    const err = applyPatch(p, fields, req.tracker.user, { users: TRACKER_USERS, columns: ctxData.columns.concat(ctxData.reoColumns), signers: TRACKER_SIGNERS });
     if (err) return res.status(400).json({ error: err });
     if (!p.address) return res.status(400).json({ error: 'Address is required' });
     if (CAMDEN_LOG_STAGES.includes(body.stage)) {
@@ -2520,7 +2522,7 @@ app.patch(COUNTY_API + '/log/properties/:id', requireTracker, async (req, res) =
       const p = data.properties[req.params.id];
       if (!p) return { status: 404, error: 'That property is no longer in the log' };
       const prevStage = p.stage;
-      const err = applyPatch(p, req.body || {}, req.tracker.user, { users: TRACKER_USERS, columns: data.columns, signers: TRACKER_SIGNERS });
+      const err = applyPatch(p, req.body || {}, req.tracker.user, { users: TRACKER_USERS, columns: data.columns.concat(data.reoColumns), signers: TRACKER_SIGNERS, reviewer: req.tracker.reviewer });
       if (err) return { status: 400, error: err };
       return { property: p, prevStage };
     });
@@ -2661,11 +2663,13 @@ app.put(COUNTY_API + '/log/columns', requireTracker, requireReviewer, async (req
   const county = countyOf(req);
   try {
     if (!Array.isArray(req.body?.columns)) return res.status(400).json({ error: 'No columns sent' });
+    // set: 'reo' saves the REO / Sheriff table's own layout.
+    const key = req.body.set === 'reo' ? 'reoColumns' : 'columns';
     const columns = await county.logStore.update(data => {
-      data.columns = normalizeColumns(req.body.columns);
-      return data.columns;
+      data[key] = normalizeColumns(req.body.columns, req.body.set === 'reo' ? 'reo' : undefined);
+      return data[key];
     });
-    res.json({ columns });
+    res.json({ columns, set: req.body.set === 'reo' ? 'reo' : 'shared' });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

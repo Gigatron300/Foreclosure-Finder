@@ -45,7 +45,7 @@ window.PIPELINE_PATH = "/nj-pipeline";
   --sans: 'Montserrat', -apple-system, BlinkMacSystemFont, sans-serif;
   /* stage colors, Monday-style group stripes */
   --st-log: #7a7a74; --st-review: #c98a12; --st-pursue: #1f8a3a;
-  --st-track: #2a78d6; --st-uc: #7b4bc4; --st-pass: #a33b3b;
+  --st-track: #2a78d6; --st-uc: #7b4bc4; --st-pass: #a33b3b; --st-reo: #0f8a8a;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
@@ -69,7 +69,7 @@ window.PIPELINE_PATH = "/nj-pipeline";
   --shadow: 0 18px 48px rgba(0,0,0,0.5);
   --brand-gold: #D4A24A; --brand-gold-hover: #E0B865; --brand-gold-dark: #E0B865;
   --st-log: #a3a39c; --st-review: #e0a53a; --st-pursue: #3cb35a;
-  --st-track: #5b9df0; --st-uc: #a07be0; --st-pass: #d46a6a;
+  --st-track: #5b9df0; --st-uc: #a07be0; --st-pass: #d46a6a; --st-reo: #3cc2c2;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -454,6 +454,21 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .tab-sep { width: 1px; background: var(--hairline); margin: 8px 6px; flex: 0 0 auto; }
 .tab.visit .count { background: var(--accent-soft); color: var(--accent-ink); }
 .btn.visited { background: var(--good-soft); color: var(--good); border-color: transparent; }
+/* ----- REO / Sheriff: reach-out log ----- */
+.method-pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; background: var(--accent-soft); color: var(--accent-ink); white-space: nowrap; }
+.method-pill.Call, .method-pill.Voicemail { background: var(--good-soft); color: var(--good); }
+.method-pill.Text { background: var(--warn-soft); color: var(--warn); }
+.reach-form { display: flex; flex-direction: column; gap: 6px; }
+.reach-form .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.reach-form input { padding: 5px 8px; border: 1px solid var(--hairline); border-radius: 7px; background: var(--surface); }
+.reach-form input[type=date] { width: 140px; }
+.reach-form input.grow { flex: 1; min-width: 160px; }
+.reach-form .lbl { font-size: 12px; color: var(--ink-3); }
+.auto-val { color: var(--ink-2); }
+.due { color: var(--crit); font-weight: 700; }
+.reo-banner { margin: 10px 0 0; padding: 10px 12px; border: 1px dashed var(--st-reo); border-radius: var(--radius); font-size: 13px; background: var(--surface); }
+.reo-banner ul { margin: 6px 0 0; padding-left: 18px; }
+.reo-banner li { margin: 3px 0; }
 
 /* ----- column manager ----- */
 .colrow { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--hairline); }
@@ -557,12 +572,14 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       <option value="sheriff">On sheriff sale</option>
       <option value="sheriffOff">Off sheriff list (outcome)</option>
       <option value="buyback">Plaintiff Owned</option>
+      <option value="reachdue">Reach-out follow-up due</option>
       <option value="flag">Go back / to visit flagged</option>
     </select>
     <span class="sort-note" id="sortNote"></span>
     <span class="shown" id="shown"></span>
   </div>
   <div class="table-wrap" id="tableWrap"><div class="empty">Loading…</div></div>
+  <div class="reo-banner" id="reoBanner" hidden></div>
 </main>
 
 <div class="backdrop" id="backdrop"></div>
@@ -637,7 +654,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 <div class="modal-bg" id="columnsModal">
   <div class="modal wide" role="dialog" aria-labelledby="columnsTitle">
     <h2 id="columnsTitle">Columns</h2>
-    <p class="lead">One layout for every table and everyone. Untick to hide a column; rename, reorder, or add your own. Hiding a built-in column keeps its data.</p>
+    <p class="lead" id="columnsLead">One layout for every table and everyone. Untick to hide a column; rename, reorder, or add your own. Hiding a built-in column keeps its data.</p>
     <div id="colList"></div>
     <div class="newcol">
       <b style="font-size:13px">Add a column</b>
@@ -827,6 +844,71 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     signoff: { label: "Sign-off", get: p => p.signedOffAt ? sortDate(p.signedOffAt) : 0, html: p => p.signedOffAt ? stamp(p.signedOffBy, p.signedOffAt) : (canSign() ? '<button class="btn small good" data-signoff="' + p.id + '">Sign off</button>' : '<span class="pending">Pending</span>') },
     comments: { label: "Notes", cls: "c", get: p => (p.comments || []).length, html: p => { const n = (p.comments || []).length; return '<span class="ccount' + (n ? " has" : "") + '">' + chatIcon() + (n || "") + "</span>"; } }
   };
+  // REO / Sheriff columns. Plaintiff and Plaintiff owned fall back to what the
+  // Sheriff Sales data says (grey) until someone types their own.
+  Object.assign(BUILTINS, {
+    owned: { label: "Plaintiff owned", get: p => ownedDate(p), html: p => ownedCell(p), edit: { kind: "date", field: "plaintiffOwnedDate" } },
+    plaintiff: { label: "Plaintiff", cls: "trunc", get: p => plaintiffOf(p), html: p => p.plaintiff ? esc(p.plaintiff) : (plaintiffOf(p) ? '<span class="auto-val" title="From the sheriff sale / court case">' + esc(plaintiffOf(p)) + "</span>" : addHint()), edit: { kind: "text", field: "plaintiff" } },
+    reach: { label: "Reach out", get: p => { const r = latestReach(p); return r ? r.date : null; }, html: p => reachCell(p), edit: { kind: "reach" } },
+    followup: { label: "Next follow-up", get: p => p.reachFollowUp || null, html: p => p.reachFollowUp ? '<span class="' + (p.reachFollowUp <= todayYmd() ? "due" : "") + '">' + esc(ymd(p.reachFollowUp)) + "</span>" : addHint(), edit: { kind: "date", field: "reachFollowUp" } },
+    contact: { label: "Plaintiff contact", cls: "trunc", get: p => p.plaintiffContact, html: p => contactCell(p), edit: { kind: "area", field: "plaintiffContact" } }
+  });
+  // "12/03/2026" -> "2026-12-03"
+  function usToYmd(s) { const m = String(s || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? m[3] + "-" + m[1].padStart(2, "0") + "-" + m[2].padStart(2, "0") : ""; }
+  const isBuyback = p => !!(p.sheriffAuto && p.sheriffAuto.outcome === "BUYBACK");
+  function ownedDate(p) { return p.plaintiffOwnedDate || (isBuyback(p) ? usToYmd(p.sheriffAuto.outcomeDate || p.sheriffAuto.saleDate) : "") || null; }
+  function ownedCell(p) {
+    if (p.plaintiffOwnedDate) return esc(ymd(p.plaintiffOwnedDate));
+    const auto = ownedDate(p);
+    return auto ? '<span class="auto-val" title="Plaintiff buy back, from the sheriff sale outcome"><span class="sheriff-dot out-good"></span>' + esc(ymd(auto)) + "</span>" : addHint();
+  }
+  function plaintiffOf(p) { return p.plaintiff || (p.sheriffAuto && p.sheriffAuto.plaintiff) || (p.court && p.court.plaintiff) || ""; }
+  function contactCell(p) {
+    if (p.plaintiffContact) return esc(String(p.plaintiffContact).split("\n").filter(Boolean).join(" · "));
+    const a = p.sheriffAuto;
+    return a && a.attorney ? '<span class="auto-val" title="Plaintiff\u2019s attorney on the sheriff listing">Atty: ' + esc(a.attorney) + (a.attorneyPhone ? " " + esc(a.attorneyPhone) : "") + "</span>" : addHint();
+  }
+  // Reach-outs: [{ id, date: "YYYY-MM-DD", method, by, who, note }]
+  function sortedReach(p) { return (p.reachOuts || []).slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || String(b.at || "").localeCompare(String(a.at || ""))); }
+  function latestReach(p) { return sortedReach(p)[0] || null; }
+  function reachCell(p) {
+    const list = sortedReach(p);
+    if (!list.length) return addHint();
+    const r = list[0];
+    const title = list.map(x => ymd(x.date) + " " + x.method + " by " + x.by + (x.who ? " to " + x.who : "") + (x.note ? " — " + x.note : "")).join("\n");
+    return '<span class="stamp" title="' + esc(title) + '">' + avatar(r.by) + '<span class="method-pill ' + esc(r.method) + '">' + esc(r.method) + "</span>" + esc(ymd(r.date)) +
+      (list.length > 1 ? ' <span class="more">+' + (list.length - 1) + "</span>" : "") + "</span>";
+  }
+  function reachListHtml(p, limit) {
+    const all = sortedReach(p);
+    if (!all.length) return '<div class="small" style="color:var(--ink-3);font-size:12.5px;margin-bottom:8px">No reach-outs logged yet.</div>';
+    const list = limit ? all.slice(0, limit) : all;
+    return '<div class="visit-list">' + list.map(r =>
+      '<div class="visit-row">' + avatar(r.by) + '<span class="method-pill ' + esc(r.method) + '">' + esc(r.method) + "</span><span>" + esc(ymd(r.date)) + "</span>" +
+      (r.who ? "<b>" + esc(r.who) + "</b>" : "") + (r.note ? '<span class="vnote" title="' + esc(r.note) + '">' + esc(r.note) + "</span>" : "") +
+      '<button class="icon-btn" data-delreach="' + r.id + '" title="Remove this entry" aria-label="Remove this entry" style="font-size:15px;margin-left:auto">×</button></div>'
+    ).join("") + (limit && all.length > limit ? '<div class="peek-more">+' + (all.length - limit) + " older · open the property for all of them</div>" : "") + "</div>";
+  }
+  let reachMethod = "Email";
+  function reachFormHtml(prefix, p) {
+    const by = visitBy || (me ? me.user : data.users[0]);
+    const methods = data.reachMethods || ["Email", "Call", "Voicemail", "Text", "Letter", "Other"];
+    return '<div class="reach-form">' +
+      '<div class="row"><span class="seg">' + methods.map(m => '<button class="' + (m === reachMethod ? "on Yes" : "") + '" data-rmethod="' + m + '">' + esc(m) + "</button>").join("") + "</span></div>" +
+      '<div class="row"><span class="people-inline">' + data.users.map(u => '<button class="' + (u === by ? "on" : "") + '" data-vby="' + u + '">' + avatar(u) + esc(u) + "</button>").join("") + "</span>" +
+      '<input type="date" id="' + prefix + 'Date" value="' + todayYmd() + '" aria-label="Date"></div>' +
+      '<div class="row"><input class="grow" id="' + prefix + 'Who" placeholder="Who: servicer, attorney, asset manager…" aria-label="Who you reached"></div>' +
+      '<div class="row"><input class="grow" id="' + prefix + 'Note" placeholder="Note: left VM, sent offer, asked for BPO…" aria-label="Note"></div>' +
+      '<div class="row"><span class="lbl">Next follow-up</span><input type="date" id="' + prefix + 'Next" value="' + esc((p && p.reachFollowUp) || "") + '" aria-label="Next follow-up">' +
+      '<button class="btn small primary" data-addreach="' + prefix + '" style="margin-left:auto">Log reach-out</button></div></div>';
+  }
+  function reachPatchFrom(root, prefix) {
+    const q = id => root.querySelector("#" + prefix + id);
+    return {
+      addReachOut: { method: reachMethod, by: visitBy || (me && me.user), date: q("Date").value, who: q("Who").value, note: q("Note").value },
+      reachFollowUp: q("Next").value
+    };
+  }
   // Pass-only and To-visit-only columns, outside the shared layout.
   const REASON_COL = { key: "reason", label: "Why we passed", cls: "trunc", get: p => p.passReason, html: p => esc(p.passReason) || addHint(), edit: { kind: "text", field: "passReason" } };
   const visitedCol = who => ({ key: "visited", label: "", cls: "c", get: () => 0, html: p => '<button class="btn small visited" data-visited="' + p.id + '" data-who="' + who + '" title="Stamp the visit and take it off ' + who + '’s list">✓ Visited</button>' });
@@ -995,10 +1077,14 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       edit: { kind: def.type, custom: def.id, options: def.options }
     };
   }
-  // The columns shown on a table: the shared layout, plus the view's extras.
+  // The REO / Sheriff table has its own column layout; every other table shares one.
+  const layoutSet = view => view === "reo" ? "reo" : "shared";
+  const layoutFor = view => layoutSet(view) === "reo" ? (data.reoColumns || []) : data.columns;
+  function setLayout(view, cols) { if (layoutSet(view) === "reo") data.reoColumns = cols; else data.columns = cols; }
+  // The columns shown on a table: its layout, plus the view's extras.
   function visibleColumns(view) {
     const cols = [];
-    for (const def of data.columns) {
+    for (const def of layoutFor(view)) {
       if (def.hidden) continue;
       if (def.custom) { cols.push(customCol(def)); continue; }
       const b = BUILTINS[def.id];
@@ -1069,7 +1155,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     const custom = Object.values(p.custom || {}).map(v => Array.isArray(v) ? v.join(" ") : String(v));
     const hay = [p.address, p.timeSensitivity, p.lienType, p.passReason, p.visitDate, p.sheriffSaleDate, p.docket,
       (p.goBack ? (p.goBack.by || []).join(" ") : ""), (p.visits || []).map(v => (v.by || "") + " " + (v.note || "")).join(" "), p.goBack ? FLAG_LABEL[p.goBack.kind === "first" ? "first" : "back"] + " " + (p.goBack.note || "") : "", p.court && p.court.docket, p.court && p.court.defendant]
-      .concat(custom, (p.comments || []).map(c => c.text)).join(" ").toLowerCase();
+      .concat(custom, (p.comments || []).map(c => c.text), [p.plaintiff, plaintiffOf(p), p.plaintiffContact],
+        (p.reachOuts || []).map(r => [r.method, r.by, r.who, r.note].join(" "))).join(" ").toLowerCase();
     return q.split(/\s+/).every(w => hay.includes(w));
   }
   function matchesQuick(p, f) {
@@ -1080,6 +1167,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (f === "sheriffOff") return !!(p.sheriffAuto && p.sheriffAuto.outcome);
     if (f === "buyback") return !!(p.sheriffAuto && p.sheriffAuto.outcome === "BUYBACK");
     if (f === "flag") return !!p.goBack;
+    if (f === "reachdue") return !!(p.reachFollowUp && p.reachFollowUp <= todayYmd());
     return true;
   }
   function filtered(view) {
@@ -1131,13 +1219,15 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       const any = data.properties.some(p => inView(p, stage));
       wrap.innerHTML = '<div class="empty">' + (any ? "Nothing matches the search or filter." :
         isVisit(stage) ? "Nothing flagged for " + esc(stage.slice(6)) + ". Flag a property GO BACK or TO VISIT for them in the Follow-up column." :
-        "No properties in " + esc(stageName(stage)) + " yet." + (stage === "log" ? " Use “+ Add property” to log one." : "")) + "</div>";
+        "No properties in " + esc(stageName(stage)) + " yet." + (stage === "log" ? " Use “+ Add property” to log one." : "") +
+        (stage === "reo" ? " Move a sheriff sale or plaintiff-owned property here from its Table column, or add one with “+ Add property”." : "")) + "</div>";
+      renderReoBanner();
       return;
     }
     const canEdit = !!me;
     const canDragRows = !!me && manual;
     const canDragCols = !!(me && me.reviewer);
-    const layoutIds = new Set(data.columns.map(c => c.id));
+    const layoutIds = new Set(layoutFor(stage).map(c => c.id));
     wrap.innerHTML = '<table class="board"><thead><tr>' + cols.map(c =>
       '<th class="' + (c.cls || "") + '" data-sort="' + c.key + '"' +
       (canDragCols && c.key !== "address" && layoutIds.has(c.key) ? ' draggable="true" data-col="' + c.key + '" title="Drag to move this column for everyone"' : "") + widthAttr(c.key) + ' aria-sort="' + (c.key === s.key ? (s.dir > 0 ? "ascending" : "descending") : "none") + '">' + esc(c.label) +
@@ -1149,11 +1239,23 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
           (ci === 0 && canEdit ? '<span class="drag-handle" title="' + (canDragRows ? "Drag up or down to reorder, or onto a tab to move it" : "Drag onto a tab to move it (reordering works in manual order)") + '">⋮⋮</span>' : "") +
           c.html(p) + "</td>").join("") + "</tr>"
       ).join("") + "</tbody></table>";
+    renderReoBanner();
     if (pop && pop.keep) {
       // The person picker stays open while it saves; point it at the redrawn cell.
       const td = wrap.querySelector('tr[data-id="' + pop.rowId + '"] td[data-edit="' + pop.colKey + '"]');
       if (td) { pop.td = td; td.classList.add("editing"); } else closePop();
     }
+  }
+
+  // On the REO tab: plaintiff buy backs still sitting in other tables, one click to move.
+  function renderReoBanner() {
+    const box = $("reoBanner");
+    const list = stage === "reo" ? data.properties.filter(p => isBuyback(p) && p.stage !== "reo" && p.stage !== "pass") : [];
+    box.hidden = !list.length;
+    if (!list.length) { box.innerHTML = ""; return; }
+    box.innerHTML = "<b>" + list.length + " plaintiff-owned " + (list.length === 1 ? "property is" : "properties are") + " in other tables</b> (the lender bought it back at the sheriff sale):<ul>" +
+      list.map(p => "<li>" + esc(p.address) + ' <span class="pill pursue-">' + esc(stageName(p.stage)) + "</span> " +
+        (me ? '<button class="linkish" data-toreo="' + p.id + '">Move to REO / Sheriff</button>' : "") + "</li>").join("") + "</ul>";
   }
 
   function renderAssumptions() {
@@ -1238,7 +1340,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
   // Editors for the team-made columns (all of them, hidden or not).
   function teamColumnsHtml(p) {
-    const defs = data.columns.filter(c => c.custom);
+    const defs = layoutFor(p.stage).filter(c => c.custom);
     if (!defs.length) return "";
     const v = id => (p.custom || {})[id];
     return '<div class="section"><h3>Team columns</h3><div class="grid two">' + defs.map(c => {
@@ -1300,6 +1402,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     }).join("");
 
     const history = (p.history || []).slice().reverse();
+    const showReo = p.stage === "reo" || (p.reachOuts || []).length > 0;
 
     d.innerHTML =
       '<div class="drawer-head"><input class="addr-input" data-field="address" value="' + esc(p.address) + '" aria-label="Address">' +
@@ -1314,6 +1417,19 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
           (p.oneDriveLink ? '<a href="' + esc(p.oneDriveLink) + '" target="_blank" rel="noopener" class="linkish">Open OneDrive folder ↗</a>' : "") +
         "</div>" +
         '<div class="meta-row"><span class="stamp">' + (p.loggedBy ? avatar(p.loggedBy) + "Logged by <b>" + esc(p.loggedBy) + "</b> " : "Logged ") + esc(fmtDate(p.loggedAt || p.createdAt)) + "</span>" + signoff + "</div>" +
+        (showReo
+          ? '<div class="section"><h3>Plaintiff</h3><div class="grid two">' +
+              textField(p, "plaintiff", "Plaintiff (owner now)", { ph: plaintiffOf(p) || "Lender / servicer", hint: !p.plaintiff && plaintiffOf(p) ? "Blank shows the sheriff sale / court plaintiff: " + esc(plaintiffOf(p)) : "" }) +
+              '<div class="field"><label for="f_plaintiffOwnedDate">Plaintiff owned since</label><input type="date" id="f_plaintiffOwnedDate" data-field="plaintiffOwnedDate" value="' + esc(p.plaintiffOwnedDate || "") + '">' +
+                (!p.plaintiffOwnedDate && ownedDate(p) ? '<div class="hint">Buy back on ' + esc(ymd(ownedDate(p))) + " per the sheriff sale outcome</div>" : "") + "</div>" +
+              textField(p, "plaintiffContact", "Plaintiff contact info", { area: true, wide: true,
+                hint: p.sheriffAuto && p.sheriffAuto.attorney ? "Plaintiff\u2019s attorney on the sheriff listing: " + esc(p.sheriffAuto.attorney) + (p.sheriffAuto.attorneyPhone ? " · " + esc(p.sheriffAuto.attorneyPhone) : "") : "" }) +
+              '<div class="field"><label for="f_reachFollowUp">Next follow-up</label><input type="date" id="f_reachFollowUp" data-field="reachFollowUp" value="' + esc(p.reachFollowUp || "") + '"></div>' +
+              numField(p, "upsetPrice", "Upset at the sale") +
+            "</div></div>" +
+            '<div class="section"><h3>Reach-out log (' + (p.reachOuts || []).length + ")</h3>" + reachListHtml(p) + reachFormHtml("dr", p) + "</div>"
+          : "") +
+        (showReo && !(p.visits || []).length && !p.goBack ? "" :
         '<div class="section"><h3>Visits (' + (p.visits || []).length + ")</h3>" +
           (p.goBack
             ? '<div class="flag-banner ' + (p.goBack.kind === "first" ? "first" : "back") + '">' + flagPill(p.goBack) +
@@ -1321,7 +1437,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
               (p.goBack.note ? '<span style="color:var(--ink-2)">' + esc(p.goBack.note) + "</span>" : "") +
               '<button class="linkish" data-flagedit style="margin-left:auto">Edit</button></div>'
             : '<div style="margin-bottom:8px"><button class="btn small" data-flagedit>🚩 Flag GO BACK / TO VISIT</button></div>') +
-          visitListHtml(p) + visitFormHtml("dv") + "</div>" +
+          visitListHtml(p) + visitFormHtml("dv") + "</div>") +
         (p.stage === "pass" ? '<div class="section">' + textField(p, "passReason", "Why we passed", { area: true, wide: true }) + "</div>" : "") +
         '<div class="section"><h3>Comments' + (top.length ? " (" + (p.comments || []).length + ")" : "") + "</h3>" +
           '<div class="composer"><textarea id="newComment" placeholder="' + (me ? "Write an update…" : "Pick who you are to comment") + '"></textarea><div class="bar"><button class="btn primary small" id="postComment">Post</button></div></div>' +
@@ -1353,7 +1469,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
           textField(p, "lienType", "Tax or mortgage?", p.court && p.court.plaintiffType ? { readonly: true, hint: "From the " + COUNTY_LABEL + " Pipeline case" } : { list: "lienTypes" }) +
           textField(p, "docket", "Docket #", { ph: "e.g. F-012345-26" }) +
           textField(p, "sheriffSaleDate", "Sheriff sale date", { ph: "1/6/2027 or none yet", hint: sheriffNote(p) }) +
-          numField(p, "upsetPrice", "Upset price") +
+          (showReo ? "" : numField(p, "upsetPrice", "Upset price")) +
           textField(p, "oneDriveLink", "OneDrive folder link", { wide: true, ph: "https://1drv.ms/…" }) +
         "</div></div>" +
 
@@ -1510,6 +1626,38 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
         if (del && confirm("Remove this visit?")) { closePop(); patch(p.id, { removeVisit: del.dataset.delvisit }); }
       });
       el.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "pvNote") el.querySelector("[data-addvisit]").click(); });
+    } else if (edit.kind === "reach") {
+      visitBy = me.user;
+      el.style.maxWidth = "440px";
+      el.innerHTML = '<div style="font-weight:700;font-size:12.5px;margin-bottom:6px">Reach-out log</div>' + reachListHtml(p, 4) +
+        '<div style="border-top:1px solid var(--hairline);margin:8px 0"></div>' + reachFormHtml("pr", p);
+      el.addEventListener("click", e => {
+        const m = e.target.closest("[data-rmethod]");
+        if (m) { reachMethod = m.dataset.rmethod; el.querySelectorAll("[data-rmethod]").forEach(b => b.className = b === m ? "on Yes" : ""); return; }
+        const vb = e.target.closest("[data-vby]");
+        if (vb) { visitBy = vb.dataset.vby; el.querySelectorAll("[data-vby]").forEach(b => b.classList.toggle("on", b === vb)); return; }
+        if (e.target.closest("[data-addreach]")) {
+          const body = reachPatchFrom(el, "pr");
+          closePop();
+          patch(p.id, body).then(np => { if (np) toast(body.addReachOut.method + " logged"); });
+          return;
+        }
+        const del = e.target.closest("[data-delreach]");
+        if (del && confirm("Remove this reach-out?")) { closePop(); patch(p.id, { removeReachOut: del.dataset.delreach }); }
+      });
+      el.addEventListener("keydown", e => { if (e.key === "Enter" && /^pr(Who|Note)$/.test(e.target.id)) el.querySelector("[data-addreach]").click(); });
+    } else if (edit.kind === "area") {
+      el.style.maxWidth = "380px";
+      el.innerHTML = '<textarea rows="4">' + esc(cur || "") + '</textarea><div class="hint">Enter to save · Shift+Enter for a new line · Esc to cancel</div>';
+      const ta = el.querySelector("textarea");
+      let done = false;
+      const commit = () => { if (done) return; done = true; const v = ta.value; closePop(); if (v !== String(cur || "")) saveCell(p.id, edit, v); };
+      ta.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commit(); }
+        if (e.key === "Escape") { done = true; closePop(); e.stopPropagation(); }
+      });
+      ta.addEventListener("blur", () => setTimeout(commit, 0));
+      setTimeout(() => ta.focus(), 0);
     } else if (edit.kind === "stage") {
       el.innerHTML = '<div class="opts">' + data.stages.map(st => {
         const locked = signOffBlock(p, st.id);
@@ -1565,8 +1713,14 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
   // ---------- column manager (reviewers) ----------
   let colDraft = [];
   const TYPE_NAMES = { text: "Text", number: "Number", money: "Money", date: "Date", dropdown: "Dropdown", person: "Person", checkbox: "Checkbox", link: "Link" };
+  let colSet = "shared";
   function openColumns() {
-    colDraft = data.columns.map(c => ({ ...c, options: c.options ? c.options.slice() : undefined }));
+    colSet = layoutSet(stage);
+    $("columnsTitle").textContent = colSet === "reo" ? "Columns — REO / Sheriff table" : "Columns";
+    $("columnsLead").textContent = colSet === "reo"
+      ? "The REO / Sheriff table has its own layout, separate from the other tables. Untick to hide a column; rename, reorder, or add your own. Hiding a built-in column keeps its data."
+      : "One layout for every table except REO / Sheriff, for everyone. Untick to hide a column; rename, reorder, or add your own. Hiding a built-in column keeps its data.";
+    colDraft = layoutFor(stage).map(c => ({ ...c, options: c.options ? c.options.slice() : undefined }));
     $("colErr").textContent = "";
     $("ncName").value = ""; $("ncOpts").value = ""; $("ncType").value = "text"; $("ncOptsWrap").style.display = "none";
     renderColList();
@@ -1626,8 +1780,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     $("colSave").addEventListener("click", async () => {
       if (colDraft.some(c => c.custom && !String(c.name || "").trim())) { $("colErr").textContent = "Every column needs a name"; return; }
       try {
-        const r = await api("PUT", LOG_API + "/columns", { columns: colDraft });
-        data.columns = r.columns;
+        const r = await api("PUT", LOG_API + "/columns", { columns: colDraft, set: colSet === "reo" ? "reo" : undefined });
+        setLayout(colSet === "reo" ? "reo" : "log", r.columns);
         hideModal("columnsModal");
         renderAll();
         toast("Columns saved for everyone");
@@ -1700,7 +1854,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     }
   }
   async function saveColumnMove(dragKey, targetKey, after) {
-    const cols = data.columns.slice();
+    const view = stage;
+    const cols = layoutFor(view).slice();
     const from = cols.findIndex(c => c.id === dragKey);
     if (from === -1) return;
     const [moved] = cols.splice(from, 1);
@@ -1709,11 +1864,11 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     if (after) to += 1;
     if (to === 0) to = 1; // Address stays first
     cols.splice(to, 0, moved);
-    const old = data.columns;
-    data.columns = cols;
+    const old = layoutFor(view);
+    setLayout(view, cols);
     renderTable();
-    try { const r = await api("PUT", LOG_API + "/columns", { columns: cols }); data.columns = r.columns; }
-    catch (e) { data.columns = old; renderTable(); toast(e.message, true); }
+    try { const r = await api("PUT", LOG_API + "/columns", { columns: cols, set: layoutSet(view) === "reo" ? "reo" : undefined }); setLayout(view, r.columns); }
+    catch (e) { setLayout(view, old); renderTable(); toast(e.message, true); }
   }
 
   // Drag a header's right edge to resize; double-click it to fit the longest text.
@@ -1858,7 +2013,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
         tr.classList.add(after ? "drop-after" : "drop-before");
       } else {
         const th = e.target.closest("th[data-sort]");
-        if (!th || th.dataset.sort === drag.id || !data.columns.some(c => c.id === th.dataset.sort)) return;
+        if (!th || th.dataset.sort === drag.id || !layoutFor(stage).some(c => c.id === th.dataset.sort)) return;
         e.preventDefault();
         const r = th.getBoundingClientRect();
         const right = e.clientX > r.left + r.width / 2 || th.dataset.sort === "address";
@@ -2058,6 +2213,14 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
         const by = visitBy || (me && me.user);
         return patch(p.id, { addVisit: { by, date: $("dvDate").value, note: $("dvNote").value } }).then(np => { if (np) toast("Visit logged for " + by); });
       }
+      const rm = t.closest("[data-rmethod]");
+      if (rm) { reachMethod = rm.dataset.rmethod; drawer.querySelectorAll("[data-rmethod]").forEach(b => b.className = b === rm ? "on Yes" : ""); return; }
+      if (t.closest("[data-addreach]")) {
+        const body = reachPatchFrom(drawer, "dr");
+        return patch(p.id, body).then(np => { if (np) { toast(body.addReachOut.method + " logged"); renderDrawer(); } });
+      }
+      const dre = t.closest("[data-delreach]");
+      if (dre) { if (confirm("Remove this reach-out?")) patch(p.id, { removeReachOut: dre.dataset.delreach }).then(np => { if (np) renderDrawer(); }); return; }
       const dvs = t.closest("[data-delvisit]");
       if (dvs) { if (confirm("Remove this visit?")) patch(p.id, { removeVisit: dvs.dataset.delvisit }); return; }
       const cp = t.closest("[data-cperson]");
@@ -2102,6 +2265,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     drawer.addEventListener("change", e => {
       const sel = e.target.closest("[data-stage-select]");
       if (sel) { const p = prop(openId); const before = p.stage; setStage(p, sel.value, () => { sel.value = before; }); return; }
+      if (e.target.matches('input[type="date"][data-field]')) { saveField(e.target); return; }
       const cin = e.target.closest("[data-custom]");
       if (cin && (cin.tagName === "SELECT" || cin.type === "checkbox" || cin.type === "date")) {
         patch(openId, { custom: { [cin.dataset.custom]: cin.type === "checkbox" ? cin.checked : cin.value } });
@@ -2125,11 +2289,14 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     drawer.addEventListener("keydown", e => {
       if (e.key === "Enter" && e.target.matches("input[data-field], input[data-custom]")) { e.preventDefault(); e.target.blur(); }
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.id === "newComment") $("postComment").click();
+      if (e.key === "Enter" && /^dr(Who|Note)$/.test(e.target.id)) drawer.querySelector("[data-addreach]").click();
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.dataset.replyto) drawer.querySelector('[data-replysend="' + e.target.dataset.replyto + '"]').click();
     });
 
     document.addEventListener("click", e => {
       if (e.target.closest("#whoOpen")) openWho();
+      const toReo = e.target.closest("[data-toreo]");
+      if (toReo) { const p = prop(toReo.dataset.toreo); if (p) setStage(p, "reo"); }
       const close = e.target.closest("[data-close]");
       if (close) hideModal(close.dataset.close);
       if (e.target.closest("#asEdit")) { editingAssumptions = true; renderAssumptions(); }
