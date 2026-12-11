@@ -205,7 +205,7 @@ function quantile(sorted, p) {
 }
 const round = (n, to = 1000) => Math.round(n / to) * to;
 // Bump when the method changes, so saved estimates get worked out again.
-const METHOD_VERSION = 5;
+const METHOD_VERSION = 6;
 
 async function estimateValue({ county, address, town, block, lot, hpiCacheFile, salesCacheFile, asOf }) {
   const subject = await findSubject(county, { address, town, block, lot });
@@ -229,7 +229,9 @@ async function estimateValue({ county, address, town, block, lot, hpiCacheFile, 
 
 // Residential parcels near the subject, matched by block / lot to state sales.
 async function recentComps(s, at, hpi, sales) {
-  const newest = new Date(sales.newest + 'T00:00:00Z');
+  // A mistyped deed date in the files (e.g. 2033) must not push "recent" into the future.
+  const today = new Date().toISOString().slice(0, 10);
+  const newest = new Date((sales.newest && sales.newest <= today ? sales.newest : today) + 'T00:00:00Z');
   const cutoff = new Date(Date.UTC(newest.getUTCFullYear(), newest.getUTCMonth() - RECENT_MONTHS, newest.getUTCDate())).toISOString().slice(0, 10);
   const subjectKey = salesKey(s.PCL_MUN, s.PCLBLOCK, s.PCLLOT);
   const parcels = new Map();
@@ -237,7 +239,7 @@ async function recentComps(s, at, hpi, sales) {
     const out = [];
     for (const [k, list] of parcels) {
       if (k === subjectKey) continue;
-      const sale = (sales.byParcel.get(k) || []).filter(x => x.date >= since).sort((a, b) => b.date < a.date ? -1 : 1)[0];
+      const sale = (sales.byParcel.get(k) || []).filter(x => x.date >= since && x.date <= today).sort((a, b) => b.date < a.date ? -1 : 1)[0];
       if (!sale) continue;
       const p = list[0];
       // Condos share a block / lot; then the sale's own assessment is the one to use.
@@ -279,7 +281,7 @@ async function recentComps(s, at, hpi, sales) {
   if (trim(comps).length < MIN_COMPS) comps = gather('');
   if (!comps.length) return null;
   const years = comps.map(c => +c.saleDate.slice(0, 4));
-  return { comps, radius, saleYears: [Math.min(...years), Math.max(...years)], source: 'NJ SR1A sales through ' + sales.newest };
+  return { comps, radius, saleYears: [Math.min(...years), Math.max(...years)], source: 'NJ SR1A sales through ' + newest.toISOString().slice(0, 10) };
 }
 
 async function layerComps(s, at, hpi) {

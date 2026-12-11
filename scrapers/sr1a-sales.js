@@ -47,7 +47,7 @@ function sr1aParcel(num, suffix) {
 }
 const salesKey = (mun, block, lot) => `${mun}|${parcelKey(block)}|${parcelKey(lot)}`;
 
-function parseFile(text, keep) {
+function parseFile(text, keep, latestOk = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)) {
   const f = (l, a, b) => l.slice(a - 1, b).trim();
   for (const l of text.split(/\r?\n/)) {
     if (l.length < 600) continue;
@@ -58,6 +58,8 @@ function parseFile(text, keep) {
     if (!/^\d{6}$/.test(dd)) continue;
     const price = +f(l, 47, 55) || +f(l, 38, 46);
     if (!price || price < MIN_PRICE) continue;
+    // Typos like "300629" read as 2030: a deed can't be dated after the file.
+    if (`20${dd.slice(0, 2)}-${dd.slice(2, 4)}-${dd.slice(4, 6)}` > latestOk) continue;
     const r = {
       mun: county + f(l, 3, 4), block: sr1aParcel(f(l, 351, 355), f(l, 356, 359)), lot: sr1aParcel(f(l, 360, 364), f(l, 365, 368)),
       address: f(l, 298, 322), date: `20${dd.slice(0, 2)}-${dd.slice(2, 4)}-${dd.slice(4, 6)}`,
