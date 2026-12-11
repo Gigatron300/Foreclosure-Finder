@@ -1160,10 +1160,12 @@
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="daysSinceFilingAsc" onchange="setSingleFilterValue('sortBy', 'Most Recent Filing', true)"> <span>Most Recent Filing</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="daysSinceFilingDesc" onchange="setSingleFilterValue('sortBy', 'Oldest Filing', true)"> <span>Oldest Filing</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="latestActionDesc" onchange="setSingleFilterValue('sortBy', 'Latest Court Action', true)"> <span>Latest Court Action</span></label>
-                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="assessedValue" onchange="setSingleFilterValue('sortBy', 'Assessed Value', true)"> <span>Assessed Value</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="estSpreadAsc" onchange="setSingleFilterValue('sortBy', 'Difference (Low to High)', true)"> <span>Difference (Low to High)</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="estSpreadDesc" onchange="setSingleFilterValue('sortBy', 'Difference (High to Low)', true)"> <span>Difference (High to Low)</span></label>
-                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="town" onchange="setSingleFilterValue('sortBy', 'Town', true)"> <span>Town</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="saleDateAsc" onchange="setSingleFilterValue('sortBy', 'Sale Soonest · Difference High to Low', true)"> <span>Sale Date Soonest · Difference High to Low</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="saleDateAscSpreadAsc" onchange="setSingleFilterValue('sortBy', 'Sale Soonest · Difference Low to High', true)"> <span>Sale Date Soonest · Difference Low to High</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="saleDateDesc" onchange="setSingleFilterValue('sortBy', 'Sale Furthest · Difference High to Low', true)"> <span>Sale Date Furthest · Difference High to Low</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="saleDateDescSpreadAsc" onchange="setSingleFilterValue('sortBy', 'Sale Furthest · Difference Low to High', true)"> <span>Sale Date Furthest · Difference Low to High</span></label>
                         </div>
                     </div>
                 </div>
@@ -2687,6 +2689,21 @@
             return isNaN(t) ? 0 : t;
         }
 
+        // "1/6/2027" -> its time; null when the card isn't on the open sale list.
+        function saleTimeFor(c) {
+            const s = openSaleFor(c);
+            const m = s && String(s.salesDate || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+            return m ? new Date(+m[3], +m[1] - 1, +m[2]).getTime() : null;
+        }
+        // dateDir 1: soonest first, -1: furthest first. Within a sale date, by difference
+        // (spreadDir 1: low to high, -1: high to low). Cards not on sale go last.
+        function bySaleDate(a, b, dateDir, spreadDir) {
+            const x = saleTimeFor(a), y = saleTimeFor(b);
+            if (x == null && y == null) return 0;
+            if (x == null) return 1;
+            if (y == null) return -1;
+            return (x - y) * dateDir || bySpread(a, b, spreadDir);
+        }
         function bySpread(a, b, dir) {
             const x = estSpreadFor(a), y = estSpreadFor(b);
             if (x == null && y == null) return 0;
@@ -2704,6 +2721,11 @@
                 // On Sheriff Sale cards by estimated value minus upset; cards without one go last.
                 estSpreadAsc: (a, b) => bySpread(a, b, 1),
                 estSpreadDesc: (a, b) => bySpread(a, b, -1),
+                // On Sheriff Sale cards by sale date, soonest first; within a sale date by difference.
+                saleDateAsc: (a, b) => bySaleDate(a, b, 1, -1),
+                saleDateAscSpreadAsc: (a, b) => bySaleDate(a, b, 1, 1),
+                saleDateDesc: (a, b) => bySaleDate(a, b, -1, -1),
+                saleDateDescSpreadAsc: (a, b) => bySaleDate(a, b, -1, 1),
                 // Newest court docket entry first; cases with no action date sink to the bottom.
                 latestActionDesc: (a, b) => latestActionTime(b) - latestActionTime(a),
                 // Sorts on the name the card actually shows, so the list reads
@@ -3281,7 +3303,7 @@
                 const sortBy = document.getElementById('sortBy').value;
                 const typing = document.activeElement && document.getElementById('casesGrid')?.contains(document.activeElement)
                     && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-                if (/^estSpread/.test(sortBy) && !typing && camdenMapSource) renderCamdenCards(camdenMapSource);
+                if (/^(estSpread|saleDate)/.test(sortBy) && !typing && camdenMapSource) renderCamdenCards(camdenMapSource);
                 else {
                     const cases = new Map(ctx.allCases.map(c => [String(c.instrumentNumber), c]));
                     for (const inst of changed) {
