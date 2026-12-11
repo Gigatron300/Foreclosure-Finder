@@ -949,6 +949,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
         " sales within " + mi(e.radiusM) + " in " + e.saleYears[0] + "–" + e.saleYears[1] + (e.newestSale ? " (newest " + esc(ymd(e.newestSale)) + ")" : "") + ", brought up to " + esc(e.indexedTo) +
         " prices with FHFA’s Camden metro index. It can’t see condition, so check the Zestimate and the house. Calculated " + esc(fmtDate(e.computedAt)) + ".</div>" +
       (e.confidence === "low" ? '<div class="how" style="color:var(--warn-ink, #9a6700)"><b>Low confidence:</b> ' + esc((e.confidenceWhy || []).join("; ")) + ". Check the Zestimate before relying on it.</div>" : "") +
+      (e.ownSale ? '<div class="how">Half weighted to this house’s own sale: ' + money(e.ownSale.price) + " on " + esc(ymd(e.ownSale.date)) + ", about " + money(e.ownSale.adjusted) + " in today’s prices.</div>" : "") +
       (e.similarPrice ? '<div class="how">Averaged with ' + money(e.similarPrice) + ", what the " + e.similarCount + " closest homes assessed within 20% of this one sold for (today’s prices).</div>" : "") +
       (e.capped ? '<div class="how">Held down from ' + money(e.capped) + " to what the closest sales sell for.</div>" : "") +
       (subj ? '<div class="how">' + subj + "</div>" : "") +

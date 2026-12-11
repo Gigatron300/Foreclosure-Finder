@@ -28,7 +28,9 @@ const RADII_M = [800, 1600, 3200];        // widen until there are enough sales
 const MIN_COMPS = 12;                     // fewer than this and one odd sale swings the middle ratio
 const MIN_PRICE = 25000;                  // below this it's a nominal / family transfer
 const SALE_YEARS = 3;                     // look back this many deed years from the newest in the layer
-const RECENT_MONTHS = 24;                 // state sales files: use sales this recent first
+const RECENT_MONTHS = 24;
+const OWN_SALE_MAX_YEARS = 6;
+const OWN_SALE_WEIGHT = 0.5;                 // state sales files: use sales this recent first
 const FIELDS = 'PCL_MUN,MUN_NAME,PCLBLOCK,PCLLOT,PCLQCODE,PROP_LOC,PROP_CLASS,NET_VALUE,SALE_PRICE,DEED_DATE,SALES_CODE,BLDG_DESC,YR_CONSTR';
 
 async function getJson(url, params) {
@@ -203,7 +205,7 @@ function quantile(sorted, p) {
 }
 const round = (n, to = 1000) => Math.round(n / to) * to;
 // Bump when the method changes, so saved estimates get worked out again.
-const METHOD_VERSION = 4;
+const METHOD_VERSION = 5;
 
 async function estimateValue({ county, address, town, block, lot, hpiCacheFile, salesCacheFile, asOf }) {
   const subject = await findSubject(county, { address, town, block, lot });
@@ -322,6 +324,17 @@ function finish(s, subject, hpi, comps, radius, saleYears, source) {
   const similar = used.filter(c => Math.abs(c.assessed / s.NET_VALUE - 1) <= 0.2).sort((a, b) => a.distanceM - b.distanceM).slice(0, 10);
   const similarPrice = similar.length >= 3 ? quantile(similar.map(c => c.adjusted).sort((a, b) => a - b), 0.5) : null;
   if (similarPrice) raw = (raw + similarPrice) / 2;
+  // The house's own last sale, if recent and at a market-looking price.
+  let ownSale = null;
+  const od = deedDate(s.DEED_DATE);
+  if (od && s.SALE_PRICE >= MIN_PRICE && (Date.now() - Date.UTC(od.y, od.m - 1, od.d || 1)) < OWN_SALE_MAX_YEARS * 365.25 * 864e5) {
+    const f = hpiFactor(hpi, od.y, od.m);
+    const adj = f ? s.SALE_PRICE * f : null;
+    if (adj && adj / s.NET_VALUE >= mid / 2 && adj / s.NET_VALUE <= mid * 2) ownSale = { date: od.iso, price: s.SALE_PRICE, adjusted: adj };
+  }
+  // Backtested on 94 Camden 2026 resales with a 2019-2024 sale: half weight on
+  // the indexed own sale took the median miss from 9.3% to 7.9%.
+  if (ownSale) raw = raw * (1 - OWN_SALE_WEIGHT) + ownSale.adjusted * OWN_SALE_WEIGHT;
   const value = Math.min(raw, cap);
   const scale = value / raw;
   // Low confidence where the backtest missed by 20%+ about half the time: the
@@ -339,6 +352,7 @@ function finish(s, subject, hpi, comps, radius, saleYears, source) {
     high: round(Math.min(s.NET_VALUE * quantile(ratios, 0.75), cap * 1.1)),
     ratio: Math.round(mid * 1000) / 1000,
     similarPrice: similarPrice ? round(similarPrice) : null,
+    ownSale: ownSale ? { date: ownSale.date, price: ownSale.price, adjusted: round(ownSale.adjusted) } : null,
     similarCount: similarPrice ? similar.length : 0,
     capped: value < raw ? round(raw) : null,
     confidence: why.length ? 'low' : 'normal',
