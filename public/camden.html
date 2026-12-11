@@ -244,6 +244,8 @@
         .actions-secondary {
             display: flex;
             justify-content: flex-start;
+            align-items: center;
+            gap: 12px;
             margin-top: -13px;
             margin-bottom: 25px;
         }
@@ -381,6 +383,8 @@
         /* A municipality row that holds only the cases whose place name
            could not be resolved - real and selectable, but not a place. */
         .town-leftover span { color: var(--muted); font-style: italic; }
+        .sale-sort-head { font-size: 0.68rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft, #888); padding: 8px 10px 2px; }
+        .sale-sort-head:first-child { padding-top: 2px; }
         .filter-dropdown-option {
             display: flex;
             align-items: center;
@@ -416,7 +420,7 @@
         body.track-view .api-dropdown,
         body.track-view .upload-section,
         body.track-view .stats-summary,
-        body.track-view .actions-secondary,
+        body.track-view #enrichBtn,
         body.track-view .actions-bar > .btn,
         body.track-view .actions-bar > .export-group { display: none !important; }
         .property-card.map-pinned { outline: 3px solid var(--brand-gold); outline-offset: 2px; }
@@ -1160,24 +1164,10 @@
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="daysSinceFilingAsc" onchange="setSingleFilterValue('sortBy', 'Most Recent Filing', true)"> <span>Most Recent Filing</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="daysSinceFilingDesc" onchange="setSingleFilterValue('sortBy', 'Oldest Filing', true)"> <span>Oldest Filing</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="latestActionDesc" onchange="setSingleFilterValue('sortBy', 'Latest Court Action', true)"> <span>Latest Court Action</span></label>
-                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="estSpreadAsc" onchange="setSingleFilterValue('sortBy', 'Difference (Low to High)', true)"> <span>Difference (Low to High)</span></label>
-                            <label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="estSpreadDesc" onchange="setSingleFilterValue('sortBy', 'Difference (High to Low)', true)"> <span>Difference (High to Low)</span></label>
                         </div>
                     </div>
                 </div>
 
-                <div class="filter-dropdown-group">
-                    <label class="filter-dropdown-label" for="saleDateOrderButton" title="Groups On Sheriff Sale cards by sale date; the Sort choice orders cards within each date">Sale date</label>
-                    <input type="hidden" id="saleDateOrder" value="">
-                    <button type="button" id="saleDateOrderButton" class="filter-dropdown-button" onclick="toggleFilterDropdown('saleDateOrderDropdown', event)">Any</button>
-                    <div id="saleDateOrderDropdown" class="filter-dropdown-panel">
-                        <div class="filter-dropdown-options">
-                            <label class="filter-dropdown-option"><input type="radio" name="saleDateOrderOption" value="" checked onchange="setSingleFilterValue('saleDateOrder', 'Any', true)"> <span>Any</span></label>
-                            <label class="filter-dropdown-option"><input type="radio" name="saleDateOrderOption" value="asc" onchange="setSingleFilterValue('saleDateOrder', 'Soonest first', true)"> <span>Soonest first</span></label>
-                            <label class="filter-dropdown-option"><input type="radio" name="saleDateOrderOption" value="desc" onchange="setSingleFilterValue('saleDateOrder', 'Latest first', true)"> <span>Latest first</span></label>
-                        </div>
-                    </div>
-                </div>
 
                 <div class="filter-dropdown-group">
                     <label class="filter-dropdown-label" for="typeFilterButton">Type</label>
@@ -1248,6 +1238,25 @@
                 </div>
 
                 <div class="filter-dropdown-group">
+                    <label class="filter-dropdown-label" for="saleSortButton" title="Orders On Sheriff Sale cards: by sale date first, then by difference (est. value − upset), then by the Sort menu">Sheriff Sale Sort</label>
+                    <input type="hidden" id="saleDateOrder" value="">
+                    <input type="hidden" id="saleSpreadOrder" value="">
+                    <button type="button" id="saleSortButton" class="filter-dropdown-button" onclick="toggleFilterDropdown('saleSortDropdown', event)">None</button>
+                    <div id="saleSortDropdown" class="filter-dropdown-panel">
+                        <div class="filter-dropdown-options">
+                            <div class="sale-sort-head">Sale date</div>
+                            <label class="filter-dropdown-option"><input type="radio" name="saleDateOrderOption" value="" checked onchange="setSaleSort()"> <span>Any</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="saleDateOrderOption" value="asc" onchange="setSaleSort()"> <span>Soonest first</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="saleDateOrderOption" value="desc" onchange="setSaleSort()"> <span>Latest first</span></label>
+                            <div class="sale-sort-head">Difference (est. value − upset)</div>
+                            <label class="filter-dropdown-option"><input type="radio" name="saleSpreadOrderOption" value="" checked onchange="setSaleSort()"> <span>Any</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="saleSpreadOrderOption" value="desc" onchange="setSaleSort()"> <span>High to Low</span></label>
+                            <label class="filter-dropdown-option"><input type="radio" name="saleSpreadOrderOption" value="asc" onchange="setSaleSort()"> <span>Low to High</span></label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="filter-dropdown-group">
                     <label class="filter-dropdown-label" for="unitsFilterButton">Units</label>
                     <button type="button" id="unitsFilterButton" class="filter-dropdown-button" onclick="toggleFilterDropdown('unitsFilterDropdown', event)">All Units</button>
                     <div id="unitsFilterDropdown" class="filter-dropdown-panel">
@@ -1305,15 +1314,14 @@
                         </div>
                     </div>
                 </div>
-
-                <div class="case-search-group">
-                    <input type="search" id="caseSearch" class="case-search" placeholder="Search address, town, name, docket, instrument #..."
-                        oninput="onCaseSearchInput()" autocomplete="off">
-                </div>
             </div>
 
             <div class="actions-secondary">
                 <button class="btn btn-primary" onclick="enrichData(false)" id="enrichBtn" title="Resolve addresses for new cases, and fill in the town and WIPP link on cases resolved by earlier runs.">Resolve Addresses</button>
+                <div class="case-search-group">
+                    <input type="search" id="caseSearch" class="case-search" placeholder="Search address, town, name, docket, instrument #..."
+                        oninput="onCaseSearchInput()" autocomplete="off">
+                </div>
             </div>
 
             <!-- Collapsible map (case-map.js). Panning, zooming, or drawing a radius or area filters the cards; a search overrides it. -->
@@ -1781,6 +1789,17 @@
             document.querySelectorAll('.filter-dropdown-panel.open').forEach(dropdown => {
                 dropdown.classList.remove('open');
             });
+        }
+
+        // Sheriff Sale Sort: a sale-date order and a difference order, used together.
+        function setSaleSort() {
+            const pick = name => (document.querySelector(`input[name="${name}"]:checked`) || {}).value || '';
+            const date = pick('saleDateOrderOption'), spread = pick('saleSpreadOrderOption');
+            document.getElementById('saleDateOrder').value = date;
+            document.getElementById('saleSpreadOrder').value = spread;
+            const parts = [date === 'asc' ? 'Soonest' : date === 'desc' ? 'Latest' : '', spread === 'desc' ? 'Diff High→Low' : spread === 'asc' ? 'Diff Low→High' : ''].filter(Boolean);
+            document.getElementById('saleSortButton').textContent = parts.join(' · ') || 'None';
+            loadData();
         }
 
         function setSingleFilterValue(filterId, buttonLabel, closeAfter = true) {
@@ -2743,7 +2762,10 @@
             // latest first), the Sort choice ordering cards within each date.
             const order = document.getElementById('saleDateOrder')?.value;
             const dateDir = order === 'asc' ? 1 : order === 'desc' ? -1 : 0;
-            return [...cases].sort(dateDir ? (a, b) => bySaleDate(a, b, dateDir) || sorter(a, b) : sorter);
+            const spreadOrder = document.getElementById('saleSpreadOrder')?.value;
+            const spreadDir = spreadOrder === 'asc' ? 1 : spreadOrder === 'desc' ? -1 : 0;
+            if (!dateDir && !spreadDir) return [...cases].sort(sorter);
+            return [...cases].sort((a, b) => (dateDir ? bySaleDate(a, b, dateDir) : 0) || (spreadDir ? bySpread(a, b, spreadDir) : 0) || sorter(a, b));
         }
 
         // Render cases in pages so a large filtered set doesn't freeze the tab.
@@ -3312,7 +3334,7 @@
                 const sortBy = document.getElementById('sortBy').value;
                 const typing = document.activeElement && document.getElementById('casesGrid')?.contains(document.activeElement)
                     && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-                if (/^estSpread/.test(sortBy) && !typing && camdenMapSource) renderCamdenCards(camdenMapSource);
+                if ((/^estSpread/.test(sortBy) || document.getElementById('saleSpreadOrder').value) && !typing && camdenMapSource) renderCamdenCards(camdenMapSource);
                 else {
                     const cases = new Map(ctx.allCases.map(c => [String(c.instrumentNumber), c]));
                     for (const inst of changed) {
