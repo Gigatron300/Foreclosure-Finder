@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "NJ and Philadelphia Courts Cookie Cleaner",
+  "version": "1.2",
+  "description": "Clears browser-wide cookies and the requesting court site's local storage when triggered by docket userscripts.",
+  "permissions": [
+    "browsingData"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://portal.njcourts.gov/*",
+        "https://portal-cloud.njcourts.gov/*",
+        "https://fjdefile.phila.gov/efsfjd/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

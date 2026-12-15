@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philadelphia Docket Lookup
 // @namespace    http://tampermonkey.net/
-// @version      1.10
+// @version      1.12
 // @description  Looks up each case from a "Civil Court Listings Results" CSV on the Philadelphia civil docket site and exports address, debt and status as a CSV
 // @match        https://fjdefile.phila.gov/efsfjd/*
 // @grant        GM_setValue
@@ -378,6 +378,8 @@
   const KEY = 'pdl_state_v1';
   const RESULTS_KEY = 'pdl_results_v1';
   const MAX_FAILS_IN_A_ROW = 3;
+  const MAX_TRIES_PER_CASE = 2;
+  const MAX_BLANKS_IN_A_ROW = 5;     // consecutive blank cases before cookie cleanup
 
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
   // The default pace went 6-12 s (v1.6) -> 2-4 s (v1.7) -> 0.5-1.5 s (v1.9, like the NJ script);
@@ -488,7 +490,7 @@
     el.innerHTML = body;
 
     const on = (id, fn) => { const b = document.getElementById(id); if (b) b.addEventListener('click', fn); };
-    on('pdl-pause', () => { const s = getState(); if (s) { s.running = false; setState(s); } render('Paused. Resume any time.', 'warn'); });
+    on('pdl-pause', () => { const s = getState(); if (s) { s.running = false; delete s.recoveryId; setState(s); } render('Paused. Resume any time.', 'warn'); });
     on('pdl-start', () => startFromFile(false));
     on('pdl-test', () => startFromFile(true));
     // Resume picks up whatever pace is in the boxes now.
@@ -574,13 +576,62 @@
     render(`Done. Found ${s.found}, not found ${s.missed}, errors ${s.errors}. Click Export CSV.`, 'ok');
   }
 
+  async function recoverBlankRun(s) {
+    s.blankRun = 0;
+    s.recoveryId = Date.now();
+    setState(s);
+    render('Five blank cases in a row. Waiting for Cookie Cleaner...', 'warn');
+    const cleared = await new Promise(resolve => {
+      function complete(ok) {
+        clearTimeout(timer);
+        document.removeEventListener('njcourts-cookies-cleared', onReply);
+        resolve(ok);
+      }
+      function onReply() {
+        const signal = document.getElementById('njcourts-cookie-signal');
+        complete(signal?.getAttribute('data-status') === 'done');
+      }
+      const timer = setTimeout(() => complete(false), 8000);
+      document.addEventListener('njcourts-cookies-cleared', onReply);
+      document.dispatchEvent(new Event('njcourts-clear-cookies'));
+    });
+    const current = getState();
+    if (!current?.running || current.recoveryId !== s.recoveryId) return;
+    delete current.recoveryId;
+    current.running = cleared;
+    setState(current);
+    if (!cleared) {
+      render('Paused. Cookie Cleaner did not confirm cleanup. Check extension access to fjdefile.phila.gov or clear site cookies manually, then Resume.', 'error');
+      return;
+    }
+    location.reload();
+  }
+
   async function tick() {
     const s = getState();
     if (!s || !s.running) return;
     if (s.index >= s.queue.length) { finish(); return; }
 
     if (page === 'DOCKET_FORM') {
-      const cur = s.queue[s.index];
+      let cur = s.queue[s.index];
+      if (s.pending && s.pending === cur.caseId) {
+        s.tries = (s.tries || 0) + 1;
+        if (s.tries >= MAX_TRIES_PER_CASE) {
+          const results = getResults();
+          results[cur.caseId] = { caseId: cur.caseId, hearing: cur.hearing, caseType: cur.caseType, plaintiff: cur.caption, error: 'No answer from the court (blank result)', at: Date.now() };
+          setResults(results);
+          s.errors++; s.index++; s.pending = null; s.tries = 0;
+          s.blankRun = (s.blankRun || 0) + 1;
+          if (s.index < s.queue.length && s.blankRun >= MAX_BLANKS_IN_A_ROW) return recoverBlankRun(s);
+          setState(s);
+          if (s.index >= s.queue.length) { finish(); return; }
+          cur = s.queue[s.index];
+        } else {
+          setState(s);
+        }
+      } else if (s.tries) {
+        s.tries = 0; setState(s);
+      }
       const input = document.querySelector('input[name="case_id"]');
       const form = document.getElementById('docketForm') || (input && input.form);
       const submit = form && form.querySelector('input[type="submit"], button[type="submit"]');
@@ -599,12 +650,16 @@
       s.pending = cur.caseId;
       setState(s);
       submit.click();
+      setTimeout(() => {
+        const st = getState();
+        if (st && st.running && st.pending === cur.caseId) location.href = GM_getValue('pdl_form_url', '') || location.href;
+      }, 25000);
       return;
     }
 
     if (page === 'DOCKET_RESULT' || (page === 'OTHER' && s.pending)) {
       const cur = s.queue[s.index];
-      s.pending = null;
+      s.pending = null; s.tries = 0; s.blankRun = 0;
       const docket = Core.parseDocketPage(document);
       const results = getResults();
       if (docket.found && docket.caseId === cur.caseId) {
