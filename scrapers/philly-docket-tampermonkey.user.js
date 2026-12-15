@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philadelphia Docket Lookup
 // @namespace    http://tampermonkey.net/
-// @version      1.8
+// @version      1.9
 // @description  Looks up each case from a "Civil Court Listings Results" CSV on the Philadelphia civil docket site and exports address, debt and status as a CSV
 // @match        https://fjdefile.phila.gov/efsfjd/*
 // @grant        GM_setValue
@@ -373,8 +373,10 @@
   const MAX_FAILS_IN_A_ROW = 3;
 
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
-  // Version 1.7 sped up the default pace from 6-12 s to 2-4 s; move the old saved defaults along.
-  if (GM_getValue('pdl_min', null) === 6 && GM_getValue('pdl_max', null) === 12) { GM_setValue('pdl_min', 2); GM_setValue('pdl_max', 4); }
+  // The default pace went 6-12 s (v1.6) -> 2-4 s (v1.7) -> 0.5-1.5 s (v1.9, like the NJ script);
+  // move saved old defaults along.
+  { const mn = GM_getValue('pdl_min', null), mx = GM_getValue('pdl_max', null);
+    if ((mn === 6 && mx === 12) || (mn === 2 && mx === 4)) { GM_setValue('pdl_min', 0.5); GM_setValue('pdl_max', 1.5); } }
   const rand = (a, b) => Math.floor(a + Math.random() * (b - a + 1));
   const load = (k, d) => { try { const v = GM_getValue(k, null); return v ? JSON.parse(v) : d; } catch { return d; } };
   const save = (k, v) => GM_setValue(k, JSON.stringify(v));
@@ -466,7 +468,7 @@
         <label style="display:block;margin:4px 0">Court Listings CSV <input id="pdl-file" type="file" accept=".csv" style="width:100%;margin-top:3px"></label>
         <label style="display:block;margin:4px 0"><input id="pdl-skip" type="checkbox" ${GM_getValue('pdl_skip', true) ? 'checked' : ''}> Skip cases looked up in the last 7 days</label>
         <label style="display:block;margin:4px 0"><input id="pdl-skip-closed" type="checkbox" ${GM_getValue('pdl_skip_closed', true) ? 'checked' : ''}> Skip closed cases</label>
-        <label style="display:block;margin:4px 0">Seconds between cases <input id="pdl-min" type="number" value="${esc(GM_getValue('pdl_min', 2))}" style="width:45px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"> to <input id="pdl-max" type="number" value="${esc(GM_getValue('pdl_max', 4))}" style="width:45px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"></label>
+        <label style="display:block;margin:4px 0">Seconds between cases <input id="pdl-min" type="number" step="0.5" min="0.5" value="${esc(GM_getValue('pdl_min', 0.5))}" style="width:45px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"> to <input id="pdl-max" type="number" step="0.5" min="0.5" value="${esc(GM_getValue('pdl_max', 1.5))}" style="width:45px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"></label>
         <div style="margin-top:6px">${btn('pdl-start', 'Start', '#2563eb')}${btn('pdl-test', 'Test (3)', '#475569')}${paused ? btn('pdl-resume', 'Resume (' + (st.queue.length - st.index) + ' left)', '#0f766e') : ''}</div>
         <div>${btn('pdl-send', 'Send to site', '#7c3aed')}${btn('pdl-export', 'Export CSV', '#16a34a')}${btn('pdl-clear', 'Clear results', '#7f1d1d')}</div>
         <details style="margin-top:6px;color:#94a3b8"><summary style="cursor:pointer">Site settings</summary>
@@ -482,7 +484,8 @@
     on('pdl-pause', () => { const s = getState(); if (s) { s.running = false; setState(s); } render('Paused. Resume any time.', 'warn'); });
     on('pdl-start', () => startFromFile(false));
     on('pdl-test', () => startFromFile(true));
-    on('pdl-resume', () => { const s = getState(); s.running = true; s.fails = 0; setState(s); render('Resuming...'); goToForm(); });
+    // Resume picks up whatever pace is in the boxes now.
+    on('pdl-resume', () => { const s = getState(); Object.assign(s, readPace()); s.running = true; s.fails = 0; setState(s); render(`Resuming at ${s.minS}-${s.maxS}s between cases...`); goToForm(); });
     on('pdl-export', exportCsv);
     on('pdl-send', async () => {
       render('Sending to the site...');
@@ -508,6 +511,15 @@
     on('pdl-clear', () => { if (confirm('Clear all looked-up cases?')) { setResults({}); GM_deleteValue(KEY); render('Cleared.'); } });
   }
 
+  // Half a second at least between cases, about the NJ script's pace. If the court's
+  // reCAPTCHA starts failing lookups, raise these; the run stops after 3 failures in a row.
+  function readPace() {
+    const minS = Math.max(0.5, parseFloat(document.getElementById('pdl-min').value) || 0.5);
+    const maxS = Math.max(minS, parseFloat(document.getElementById('pdl-max').value) || 1.5);
+    GM_setValue('pdl_min', minS); GM_setValue('pdl_max', maxS);
+    return { minS, maxS };
+  }
+
   async function startFromFile(test) {
     const input = document.getElementById('pdl-file');
     const file = input && input.files && input.files[0];
@@ -515,10 +527,8 @@
     const skip = document.getElementById('pdl-skip').checked;
     const skipClosed = document.getElementById('pdl-skip-closed').checked;
     GM_setValue('pdl_skip_closed', skipClosed);
-    // At least 2 seconds between cases: a person's pace, which the court's reCAPTCHA expects.
-    const minS = Math.max(2, parseInt(document.getElementById('pdl-min').value, 10) || 2);
-    const maxS = Math.max(minS, parseInt(document.getElementById('pdl-max').value, 10) || 4);
-    GM_setValue('pdl_skip', skip); GM_setValue('pdl_min', minS); GM_setValue('pdl_max', maxS);
+    const { minS, maxS } = readPace();
+    GM_setValue('pdl_skip', skip);
     let listings;
     try { listings = Core.listingsFromCsv(await file.text()); }
     catch (e) { render(e.message, 'error'); return; }
@@ -569,7 +579,7 @@
       const submit = form && form.querySelector('input[type="submit"], button[type="submit"]');
       if (!input || !submit) { render('Cannot find the case number box on this page.', 'error'); return; }
       const delay = rand(s.minS * 1000, s.maxS * 1000);
-      render(`Next: ${cur.caseId} in ${Math.round(delay / 1000)}s`);
+      render(`Next: ${cur.caseId} in ${(delay / 1000).toFixed(1)}s`);
       await wait(delay);
       const again = getState();
       if (!again || !again.running) return;
@@ -577,7 +587,7 @@
       input.value = cur.caseId;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
-      await wait(rand(300, 800));
+      await wait(rand(150, 400));
       submit.click();
       return;
     }
@@ -612,7 +622,7 @@
       setState(s);
       render(docket.found ? `${cur.caseId}: ${results[cur.caseId].street || 'no address'}${results[cur.caseId].complaintAmount ? ' · $' + results[cur.caseId].complaintAmount.toLocaleString() : ''}${sendNote}` : `${cur.caseId}: ${results[cur.caseId].error}`, docket.found ? 'ok' : 'warn');
       if (s.index >= s.queue.length) { finish(); return; }
-      await wait(rand(400, 900));
+      await wait(rand(150, 400));
       goToForm();
       return;
     }
