@@ -33,7 +33,7 @@
 const fs = require('fs/promises');
 const path = require('path');
 const zlib = require('zlib');
-const { carto, sqlQuote } = require('./philly-pipeline');
+const { carto, sqlQuote, namesMatch } = require('./philly-pipeline');
 
 const RECORDS = 'https://epayss.phila-records.com';
 const RELATED_REFRESH_DAYS = 30;   // re-check open mortgages for a payoff this often
@@ -365,7 +365,7 @@ async function recordingsFor(parcels) {
   const byParcel = {};
   for (let i = 0; i < parcels.length; i += 80) {
     const chunk = parcels.slice(i, i + 80);
-    const types = DEED_TYPES.concat(['MORTGAGE']).map(sqlQuote).join(',');
+    const types = DEED_TYPES.concat(['MORTGAGE', 'ASSIGNMENT OF MORTGAGE']).map(sqlQuote).join(',');
     const rows = await carto(`SELECT opa_account_num, document_id, document_type, recording_date, grantors, grantees FROM rtt_summary WHERE opa_account_num IN (${chunk.map(sqlQuote).join(',')}) AND document_type IN (${types}) ORDER BY recording_date, document_id`);
     for (const r of rows) (byParcel[r.opa_account_num] = byParcel[r.opa_account_num] || []).push(r);
   }
@@ -408,7 +408,8 @@ async function runCity(file, properties, { limit = Infinity, force = false } = {
   const save = async (now) => { if (now || ++sinceSave >= 10) { sinceSave = 0; await exclusive(() => writeStore(file, store)); } };
   try {
     const wanted = [...new Set(properties.map(x => String(x.parcel)).filter(x => /^\d{9}$/.test(x)))];
-    const due = wanted.filter(pn => force || !store.parcels[pn] || days(store.parcels[pn].checkedAt) > PARCEL_REFRESH_DAYS).slice(0, limit);
+    // (Houses read before assignments were kept are read again once.)
+    const due = wanted.filter(pn => force || !store.parcels[pn] || !store.parcels[pn].assignees || days(store.parcels[pn].checkedAt) > PARCEL_REFRESH_DAYS).slice(0, limit);
     // City recordings for every property that is due (one query per 80 houses).
     const recs = due.length ? await recordingsFor(due) : {};
     for (const pn of due) {
@@ -421,7 +422,10 @@ async function runCity(file, properties, { limit = Infinity, force = false } = {
         ownerSince: since || null,
         deedDoc: deed ? String(deed.document_id) : null,
         deedFound: !!deed,
-        mortgageDocs: mortgages.map(r => String(r.document_id))
+        mortgageDocs: mortgages.map(r => String(r.document_id)),
+        // Who the owner's mortgages were assigned to, from the city data (no captcha).
+        assignees: rows.filter(r => r.document_type === 'ASSIGNMENT OF MORTGAGE' && (!since || isoDay(r.recording_date) >= since))
+          .map(r => ({ date: isoDay(r.recording_date), to: nameList(r.grantees) }))
       };
       for (const r of mortgages) {
         const id = String(r.document_id);
@@ -580,16 +584,7 @@ async function snapshot(file) { return state.store && state.file === file ? stat
 
 // ---------------------------------------------------------------- card summary
 
-const GENERIC = new Set(('BANK NATIONAL ASSOCIATION ASSN NA N A TRUST TRUSTEE TR AS FOR THE OF AND LLC INC CORP CORPORATION CO COMPANY ' +
-  'MORTGAGE MORTGAGES LOAN LOANS SERVICING SERVICES FINANCIAL FINANCE FUNDING HOME HOMES FEDERAL SAVINGS FSB US U S USA ' +
-  'AMERICA AMERICAN CAPITAL GROUP LP L P ITS SUCCESSORS ASSIGNS SOLELY INDIVIDUALLY BUT OWNER SERIES CERTIFICATES ' +
-  'CERTIFICATEHOLDERS PASS THROUGH ASSET BACKED SECURITIES ELECTRONIC REGISTRATION SYSTEMS NOMINEE INVESTMENT D B A DBA').split(' '));
-const distinct = s => new Set(String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter(t => t.length > 1 && !GENERIC.has(t)));
-function namesMatch(a, b) {
-  const A = distinct(a), B = distinct(b);
-  for (const t of A) if (B.has(t)) return true;
-  return false;
-}
+// namesMatch (shared with the address matching) comes from philly-pipeline.js.
 
 // The mortgages part of a Philadelphia card. complaint = { plaintiffs: [], servicer, amount }.
 function summarize(store, parcel, { marketValue = null, complaint = null } = {}) {
@@ -633,6 +628,17 @@ function summarize(store, parcel, { marketValue = null, complaint = null } = {})
     else if (!hits.length && open.length === 1) open[0].foreclosing = true;
     else if (hits.length > 1) hits.sort((a, b) => (b.amount || 0) - (a.amount || 0))[0].foreclosing = true;
   }
+  // Address check: a mortgage on this house since the owner bought it was made or
+  // assigned to the plaintiff (or its servicer). Null without the complaint's names.
+  let plaintiffRecorded = null;
+  if (complaint) {
+    const who = (complaint.plaintiffs || []).concat(complaint.servicer || []).filter(Boolean);
+    if (who.length) plaintiffRecorded = list.some(m => who.some(w => namesMatch(w, m.lender) || namesMatch(w, m.holder)))
+      || (pr.assignees || []).some(a => who.some(w => namesMatch(w, a.to.join('; '))));
+    // A mortgage held through MERS can change hands with nothing recorded with the
+    // city, so the plaintiff missing from the record proves nothing: unconfirmed.
+    if (plaintiffRecorded === false && list.some(m => m.status !== 'paid' && /ELECTRONIC REGISTRATION/i.test(m.lender))) plaintiffRecorded = 'unconfirmed';
+  }
   const others = open.filter(m => !m.foreclosing);
   const known = others.filter(m => m.amount != null);
   const otherOpenTotal = known.reduce((s, m) => s + m.amount, 0);
@@ -651,6 +657,7 @@ function summarize(store, parcel, { marketValue = null, complaint = null } = {})
     otherOpenTotal,
     otherOpenUnknown: otherUnknown,
     foreclosingFound: !!foreclosed,
+    plaintiffRecorded,
     equity,
     equityPartial: otherUnknown > 0
   };

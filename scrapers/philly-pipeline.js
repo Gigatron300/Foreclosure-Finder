@@ -346,9 +346,15 @@ async function misspelledLookup(cases) {
 }
 
 // OPA owner names to look up for a case's defendants: "RODGERS, CONOR T" -> "RODGERS CONOR".
+// A deceased owner's entry keeps the surname first and the first name after the comma:
+// "GUNBY DECEASED MORTGAGOR AND OWNER ESTATE OF, LUCILLE" -> "GUNBY, LUCILLE".
+function estateName(d) {
+  const m = /^([A-Z'-]+)\b.*\b(DECEASED|ESTATE)\b.*,\s*([A-Z][A-Z'-]+)/.exec(d);
+  return m && !/UNKNOWN/.test(d) ? m[1] + ', ' + m[3] : d;
+}
 function ownerKeys(defendants) {
-  return Array.from(new Set((defendants || []).map(d => String(d || '').toUpperCase())
-    .filter(d => !/UNKNOWN|HEIR|ESTATE|OCCUPANT|UNITED STATES|SECRETARY|CITY OF|COMMONWEALTH|LLC|INC\b|BANK|TRUST/.test(d))
+  return Array.from(new Set((defendants || []).map(d => estateName(String(d || '').toUpperCase().trim()))
+    .filter(d => !/UNKNOWN|HEIR|ESTATE|DECEASED|OCCUPANT|UNITED STATES|SECRETARY|CITY OF|COMMONWEALTH|LLC|INC\b|BANK|TRUST/.test(d))
     .map(d => d.split(',').map(x => x.trim()).filter(Boolean))
     .filter(p => p.length >= 2 && p[0].length > 1 && p[1].length > 1)
     .map(p => (p[0].replace(/\s+(JR|SR|II|III|IV)$/, '') + ' ' + p[1].split(/\s+/)[0]).replace(/[^A-Z' -]/g, '')))).slice(0, 4);
@@ -376,7 +382,13 @@ async function ownedOnStreetLookup(cases) {
     const parcels = new Set(rows.map(x => x.r.parcel_number));
     const near = rows.filter(x => gap(x) <= 20);
     const pick = near.length && (near.length === 1 || gap(near[0]) < gap(near[1])) ? near[0] : parcels.size === 1 ? rows[0] : null;
-    if (pick) opaFacts(c, pick.r, 'owner', 'Docket address "' + (c.docketStreet || c.propertyAddress) + '" is not in the city records; the defendant owns ' + titleCase(pick.r.location) + (pick.r.unit ? ' Unit ' + pick.r.unit : '') + ' on that street');
+    let chosen = pick ? pick.r : await plaintiffPick(c, rows.map(x => x.r));
+    // A landlord with several houses: a house at another number only counts when the
+    // plaintiff's mortgage is recorded on it (4130 Comly St is not the owner's 4128
+    // Comly St when the plaintiff's mortgages are on his other houses).
+    if (pick && gap(pick) > 0 && (await ownedBy(c.allDefendants)).map(r => r.parcel_number).filter((v, i, a) => a.indexOf(v) === i).length > 1
+        && !(await plaintiffOn(c, pick.r.parcel_number))) chosen = null;
+    if (chosen) opaFacts(c, chosen, 'owner', 'Docket address "' + (c.docketStreet || c.propertyAddress) + '" is not in the city records; the defendant owns ' + titleCase(chosen.location) + (chosen.unit ? ' Unit ' + chosen.unit : '') + ' on that street' + (pick ? '' : ', the one with a mortgage recorded to the plaintiff'));
   }
 }
 
@@ -387,6 +399,105 @@ async function ownerLookup(cases) {
     const rows = await ownedBy(c.allDefendants);
     const parcels = new Set(rows.map(r => r.parcel_number));
     if (parcels.size === 1) opaFacts(c, rows[0], 'owner', 'Docket address is outside Philadelphia ("' + c.docketAddress + '"); the defendant owns one Philadelphia property, ' + titleCase(rows[0].location) + (rows[0].unit ? ' Unit ' + rows[0].unit : ''));
+    else {
+      const byLender = await plaintiffPick(c, rows);
+      if (byLender) opaFacts(c, byLender, 'owner', 'Docket address is outside Philadelphia ("' + c.docketAddress + '"); of the defendant\'s ' + parcels.size + ' Philadelphia properties, ' + titleCase(byLender.location) + ' has a mortgage recorded to the plaintiff');
+    }
+  }
+}
+
+// ---- lender names: do two names share a distinctive word ("CROSSCOUNTRY", "CITIZENS")?
+const GENERIC = new Set(('BANK NATIONAL ASSOCIATION ASSN NA N A TRUST TRUSTEE TR AS FOR THE OF AND LLC INC CORP CORPORATION CO COMPANY ' +
+  'MORTGAGE MORTGAGES LOAN LOANS SERVICING SERVICES FINANCIAL FINANCE FUNDING HOME HOMES FEDERAL SAVINGS FSB US U S USA ' +
+  'AMERICA AMERICAN CAPITAL GROUP LP L P ITS SUCCESSORS ASSIGNS SOLELY INDIVIDUALLY BUT OWNER SERIES CERTIFICATES ' +
+  'CERTIFICATEHOLDERS PASS THROUGH ASSET BACKED SECURITIES ELECTRONIC REGISTRATION SYSTEMS NOMINEE INVESTMENT D B A DBA').split(' '));
+// Banks whose names are all generic words get a word of their own: "U.S. BANK TRUST N.A."
+// and "US BANK NATIONAL ASSOCIATION" both become USBANK.
+const BANK_NAMES = [[/\bU\s?S\s+BANK\b/g, ' USBANK '], [/\bBANK\s+OF\s+AMERICA\b/g, ' BOFA '], [/\bFEDERAL\s+NATIONAL\s+MORTGAGE\b/g, ' FANNIEMAE '],
+  [/\bFEDERAL\s+HOME\s+LOAN\s+MORTGAGE\b/g, ' FREDDIEMAC '], [/\bHOUSING\s+AND\s+URBAN\s+DEVELOPMENT\b/g, ' HUD ']];
+const distinct = s => {
+  let t = String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ');
+  for (const [re, w] of BANK_NAMES) t = t.replace(re, w);
+  return new Set(t.split(/\s+/).filter(x => x.length > 1 && !GENERIC.has(x)));
+};
+function namesMatch(a, b) {
+  const A = distinct(a), B = distinct(b);
+  for (const t of A) if (B.has(t)) return true;
+  return false;
+}
+const plaintiffNames = c => (c.plaintiffs || [c.primaryPlaintiff]).concat((c.phl && c.phl.servicer) || []).filter(Boolean);
+
+// The defendant owns several Philadelphia properties: the one with a mortgage (or an
+// assignment) recorded to the plaintiff is the one being foreclosed. Null unless
+// exactly one property has one.
+async function plaintiffPick(c, rows) {
+  const parcels = [...new Set(rows.map(r => r.parcel_number))];
+  const who = plaintiffNames(c);
+  if (parcels.length < 2 || parcels.length > 60 || !who.length) return null;
+  const recs = await carto(`SELECT opa_account_num, grantees FROM rtt_summary WHERE opa_account_num IN (${parcels.map(sqlQuote).join(',')}) AND document_type IN ('MORTGAGE','ASSIGNMENT OF MORTGAGE')`);
+  const hit = new Set(recs.filter(r => who.some(w => namesMatch(w, r.grantees))).map(r => r.opa_account_num));
+  return hit.size === 1 ? rows.find(r => r.parcel_number === [...hit][0]) : null;
+}
+
+// Is a mortgage or assignment to the plaintiff recorded on this parcel?
+async function plaintiffOn(c, parcel) {
+  const who = plaintiffNames(c);
+  if (!who.length) return false;
+  const recs = await carto(`SELECT grantees FROM rtt_summary WHERE opa_account_num = ${sqlQuote(parcel)} AND document_type IN ('MORTGAGE','ASSIGNMENT OF MORTGAGE')`);
+  return recs.some(r => who.some(w => namesMatch(w, r.grantees)));
+}
+
+// ---- docket addresses that are an apartment, an office or someone else's building
+const BUILDING_VERSION = 1;
+const BIG_BUILDING = /APARTMENT|COMMERCIAL|INDUSTRIAL|OFFICE|HOTEL|MIXED/i;
+// "2217 N. 51ST ST., APT B3, PHILADELPHIA PA 19131" -> "B3"
+function docketUnit(c) {
+  const parts = String(c.docketAddress || '').split(/\s*,\s*/);
+  for (const p of parts.slice(1)) {
+    const m = /^(?:APT|APARTMENT|UNIT|SUITE|STE|FL|FLOOR|RM|ROOM|#)\.?\s*#?\s*([A-Z0-9-]+)\b/i.exec(p);
+    if (m) return m[1].toUpperCase();
+  }
+  return '';
+}
+const sameUnit = (a, b) => String(a || '').replace(/[^A-Z0-9]/gi, '').replace(/^0+/, '').toUpperCase() === String(b || '').replace(/[^A-Z0-9]/gi, '').replace(/^0+/, '').toUpperCase();
+function clearOpaFacts(c, note) {
+  c.opa = null;
+  ['ownerOfRecord', 'assessedValue', 'yearConstructed', 'lastSalePrice', 'lastSaleDate', 'lat', 'lng', 'ownerMatchesDefendant', 'opaMatch'].forEach(k => { c[k] = null; });
+  c.buildingDesc = '';
+  c.opaMatchNote = '';
+  c.opaNotProperty = note;
+}
+// The docket address matched a city record the defendant doesn't own, and it is a unit
+// ("APT B3") or a big building (apartments, offices). That is where the defendant lives
+// or gets mail, not the mortgaged house. Take the defendant's own unit in a condo
+// building, else the one Philadelphia property they own; else show no property facts.
+async function buildingCheck(cases) {
+  for (const c of cases) {
+    const unit = docketUnit(c);
+    const category = (c.opa && (c.opa.category + ' ' + c.opa.building)) || '';
+    if (c.ownerMatchesDefendant !== false || !(unit || BIG_BUILDING.test(category))) continue;
+    const where = titleCase(c.opa.owner || 'someone else');
+    const docket = (c.docketStreet || c.propertyAddress) + (unit ? ' Unit ' + unit : '');
+    // A condo building: each unit is its own city record.
+    const loc = (c.propertyAddress || '').toUpperCase();
+    const units = loc ? (await carto(`SELECT ${OPA_FIELDS} FROM opa_properties_public WHERE location = ${sqlQuote(normalizeStreet(loc))} AND unit IS NOT NULL LIMIT 400`)) : [];
+    const mine = units.find(r => unit && sameUnit(r.unit, unit) && ownerMatches(r, c.allDefendants || []))
+      || (units.filter(r => ownerMatches(r, c.allDefendants || [])).length === 1 ? units.find(r => ownerMatches(r, c.allDefendants || [])) : null);
+    if (mine) { opaFacts(c, mine, 'street', 'Docket address "' + docket + '" is a unit in a building; matched to the defendant\'s own unit'); c.opaNotProperty = ''; continue; }
+    const rows = await ownedBy(c.allDefendants);
+    const parcels = new Set(rows.map(r => r.parcel_number));
+    if (parcels.size === 1) {
+      opaFacts(c, rows[0], 'owner', 'Docket address "' + docket + '" is in a building owned by ' + where + '; the defendant owns one Philadelphia property, ' + titleCase(rows[0].location) + (rows[0].unit ? ' Unit ' + rows[0].unit : ''));
+      c.opaNotProperty = '';
+      continue;
+    }
+    const byLender = await plaintiffPick(c, rows);
+    if (byLender) {
+      opaFacts(c, byLender, 'owner', 'Docket address "' + docket + '" is in a building owned by ' + where + '; of the defendant\'s ' + parcels.size + ' Philadelphia properties, ' + titleCase(byLender.location) + ' has a mortgage recorded to the plaintiff');
+      c.opaNotProperty = '';
+      continue;
+    }
+    clearOpaFacts(c, 'Docket address "' + docket + '" is in a building owned by ' + where + ' (' + titleCase(c.opa ? c.opa.category : category) + '), not the defendant' + (parcels.size > 1 ? '; they own ' + parcels.size + ' Philadelphia properties' : '') + '. Enter the property address.');
   }
 }
 
@@ -400,12 +511,17 @@ async function enrichWithOpa(cases, { force = false } = {}) {
     for (const c of todo) {
       const opa = found[normalizeStreet(c.propertyAddress)];
       c.opaChecked = true;
+      c.opaNotProperty = ''; c.opaBuilding = 0;
       if (!opa) { c.opa = null; c.opaMatch = null; c.opaMatchNote = ''; c.opaLoose = 0; continue; }
       matched++;
       opaFacts(c, opa, 'exact', '');
     }
   }
-  const open = c => c.courtStatus !== 'CLOSED' && !c.opa && (force || (c.opaLoose || 0) < LOOSE_VERSION);
+  // Matched to an apartment, office or someone else's building: find the real house.
+  const bldg = cases.filter(c => c.courtStatus !== 'CLOSED' && c.opa && c.opaMatch !== 'owner' && (force || (c.opaBuilding || 0) < BUILDING_VERSION));
+  if (bldg.length) await buildingCheck(bldg);
+  for (const c of bldg) c.opaBuilding = BUILDING_VERSION;
+  const open = c => c.courtStatus !== 'CLOSED' && !c.opa && !c.opaNotProperty && (force || (c.opaLoose || 0) < LOOSE_VERSION);
   const missed = cases.filter(c => open(c) && c.propertyAddress && c.opaChecked);
   const away = cases.filter(c => open(c) && !c.propertyAddress && c.docketAddress && !/PHILADELPHIA/i.test(c.docketAddress));
   if (missed.length) await looseLookup(missed);
@@ -414,7 +530,7 @@ async function enrichWithOpa(cases, { force = false } = {}) {
   if (away.length) await ownerLookup(away);
   let loose = 0;
   for (const c of missed.concat(away)) { c.opaLoose = LOOSE_VERSION; if (c.opa) loose++; }
-  return { checked: todo.length, matched: matched + loose, loose, tried: missed.length + away.length };
+  return { checked: todo.length, matched: matched + loose, loose, tried: missed.length + away.length + bldg.length };
 }
 
 // Urgency and reasons for a Philadelphia card, replacing the NJ docket reading.
@@ -500,4 +616,4 @@ const coordsLookup = {
   fillCoords: async () => {}
 };
 
-module.exports = { carto, sqlQuote, OPA_FIELDS, normalizeStreet, lookupOpa, buildCase, enrichWithOpa, phillyUrgency, phillyScoreAdjust, finishPhillyScore, withSheriffListing, ownerMatches, coordsLookup };
+module.exports = { carto, sqlQuote, OPA_FIELDS, normalizeStreet, lookupOpa, buildCase, enrichWithOpa, phillyUrgency, phillyScoreAdjust, finishPhillyScore, withSheriffListing, ownerMatches, coordsLookup, namesMatch };

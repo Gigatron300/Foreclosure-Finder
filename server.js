@@ -3265,6 +3265,13 @@ function phillyExclusive(fn) {
   return run;
 }
 
+// The city-recordings step (no captcha) a little after cards change, so the
+// plaintiff check and mortgage lists don't wait for the Records script.
+let phillyCityTimer = null;
+function phillyCitySoon(ms = 30000) {
+  clearTimeout(phillyCityTimer);
+  phillyCityTimer = setTimeout(() => phillyMortgageCityStep().catch(e => console.warn('Philadelphia city recordings failed:', e.message)), ms);
+}
 async function retryPhillyAddresses() {
   const county = PIPELINE_COUNTIES.philadelphia;
   return phillyExclusive(async () => {
@@ -3275,7 +3282,7 @@ async function retryPhillyAddresses() {
     data.enrichmentSummary = phillyEnrichmentSummary(data.cases);
     await writeJsonAtomic(county.dataFile, data);
     console.log(`🏠 Philadelphia addresses: ${result.loose} of ${result.tried} unmatched cards matched by the fallback`);
-  });
+  }).finally(() => phillyCitySoon(5000));
 }
 
 // Accepts docket summaries from the Philadelphia Docket Lookup script:
@@ -3302,6 +3309,7 @@ app.post('/api/philadelphia/dockets', cors(), async (req, res) => {
       }
       let opaError = null;
       try { await philly.enrichWithOpa(touched); } catch (e) { opaError = e.message; console.warn('Philadelphia property lookup failed:', e.message); }
+      phillyCitySoon();
       const now = new Date().toISOString();
       data.processedAt = data.processedAt || now;
       data.courtLastCheckedAt = now;

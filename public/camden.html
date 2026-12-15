@@ -3974,11 +3974,19 @@
             const next = p.nextEventDate ? `${escHtml(p.nextEvent ? p.nextEvent.toLowerCase() : 'hearing')} ${escHtml(String(p.nextEventDate).replace(/\s+\d{1,2}:\d{2}.*$/, ''))}` : '';
             const warn = c.opa && c.ownerMatchesDefendant === false
                 ? `<div style="margin-top:6px;font-size:0.75rem;color:var(--warning);font-weight:600;" title="The docket address may be a defendant's mailing address rather than the mortgaged property.">⚠ City owner of record is ${escHtml(c.opa.owner)}, not a defendant. Check the address.</div>`
+                : c.opaNotProperty && !c.opa ? `<div style="margin-top:6px;font-size:0.75rem;color:var(--warning);font-weight:600;">⚠ ${escHtml(c.opaNotProperty)}</div>`
                 : (!c.propertyAddress && c.docketAddress ? `<div style="margin-top:6px;font-size:0.75rem;color:var(--warning);">Docket address is outside Philadelphia (${escHtml(c.docketAddress)}); enter the property address.</div>` : '');
+            // Address check from the city's recordings: the plaintiff's mortgage on this house.
+            const pr = c.opa && p.mortgages ? p.mortgages.plaintiffRecorded : null;
+            const check = pr === true
+                ? `<div style="margin-top:6px;font-size:0.75rem;color:var(--success);" title="A mortgage on this house since the owner bought it was made or assigned to the plaintiff (city recording records).">✓ Plaintiff's mortgage is recorded on this house</div>`
+                : pr === false
+                ? `<div style="margin-top:6px;font-size:0.75rem;color:var(--warning);" title="None of the mortgages recorded on this house since the owner bought it were made or assigned to the plaintiff. The foreclosed loan may be on another property, or recorded under a different name.">⚠ No mortgage from the plaintiff is recorded on this house. Check the address.</div>`
+                : '';
             return `<div class="philly-stage" style="margin:8px 0 4px;padding:8px 10px;background:var(--surface-2, #f5f5f4);border-radius:6px;font-size:0.78rem;">
                 <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>Stage ${p.stageNumber || '–'}: ${escHtml(p.stage)}</b>${next ? `<span style="color:var(--ink-2);">Next: ${next}</span>` : ''}</div>
                 ${chips.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">${chips.map(([t, col]) => `<span style="border:1px solid ${col};color:${col};border-radius:10px;padding:1px 7px;font-size:0.7rem;">${escHtml(t)}</span>`).join('')}</div>` : ''}
-                ${warn}
+                ${warn}${check}
             </div>`;
         }
 
