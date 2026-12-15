@@ -36,6 +36,7 @@ const sheriffOutcomes = require('./scrapers/sheriff-outcomes');
 const { estimateValue, parseParcelText, dataWarning, METHOD_VERSION } = require('./scrapers/value-estimate');
 const philly = require('./scrapers/philly-pipeline');
 const phillySheriff = require('./scrapers/philly-sheriff');
+const phillyMortgages = require('./scrapers/philly-mortgages');
 // NOTE: nj-courts-status.js Puppeteer scraper removed - NJ Courts blocks datacenter IPs with CAPTCHA
 // Court status is now checked via browser-based bookmarklet (court-status-bookmarklet.js)
 
@@ -75,6 +76,34 @@ async function phillySheriffByParcel() {
     }
   }
   return { on, off };
+}
+// Open mortgages and their amounts for every Philadelphia property (scrapers/philly-mortgages.js).
+const PHILLY_MORTGAGES_FILE = path.join(CONFIG.outputDir, 'philadelphia-mortgages.json');
+
+// The houses to look up, most important first: open docket cases (furthest along
+// first), then houses on the Sheriff's mortgage list, then the tax list.
+async function phillyMortgageTargets() {
+  const out = [];
+  const data = await readJsonFileSafe(path.join(CONFIG.outputDir, 'philadelphia-pipeline.json'), null);
+  const cases = ((data && data.cases) || []).filter(c => c.courtStatus !== 'CLOSED' && c.opa && c.opa.parcel);
+  cases.sort((a, b) => ((b.phl && b.phl.stageNumber) || 0) - ((a.phl && a.phl.stageNumber) || 0));
+  for (const c of cases) out.push({ parcel: String(c.opa.parcel) });
+  const store = await phillySheriff.readStore(PHILLY_SHERIFF_FILE);
+  const listed = Object.values(store.listings || {}).filter(r => r.onList && r.parcelNumber);
+  for (const kind of ['mortgage', 'tax']) for (const r of listed) if (r.saleKind === kind) out.push({ parcel: String(r.parcelNumber) });
+  return out;
+}
+// The city-recordings step (no captcha) for every house that is due; the Records
+// site part comes from the Philadelphia Records Lookup script.
+async function phillyMortgageCityStep() {
+  const targets = await phillyMortgageTargets();
+  await phillyMortgages.runCity(PHILLY_MORTGAGES_FILE, targets);
+  return targets;
+}
+// A card's complaint facts, for telling which open mortgage is being foreclosed.
+function phillyComplaintOf(c) {
+  const p = c.phl || {};
+  return { plaintiffs: c.plaintiffs || [c.primaryPlaintiff].filter(Boolean), servicer: p.servicer || '', amount: p.complaintAmount || null };
 }
 const PIPELINE_DATA_FILE = path.join(CONFIG.outputDir, PIPELINE_FILE);
 const CSV_FILE = path.join(CONFIG.outputDir, 'montco-cases.csv');
@@ -811,6 +840,55 @@ async function refreshPhillySheriffOnly() {
   try { return await phillySheriff.refreshPropertiesFile(DATA_FILE, PHILLY_SHERIFF_FILE); }
   finally { isScrapingInProgress = false; }
 }
+// Philadelphia mortgage amounts: start/stop the background run, see how far it got,
+// and type in an amount the scan couldn't give.
+// The Philadelphia Records Lookup script (scrapers/philly-records-tampermonkey.user.js)
+// runs on the Records site in a person's own browser: it asks for the queue, then
+// hands over each mortgage's Related Documents page and free copy. The site
+// password comes as ?token=, like the docket script.
+app.options('/api/philadelphia/mortgages/*', cors());
+app.get('/api/philadelphia/mortgages/queue', cors(), async (req, res) => {
+  try {
+    const targets = await phillyMortgageCityStep();
+    res.json(await phillyMortgages.queue(PHILLY_MORTGAGES_FILE, targets, Math.min(200, Number(req.query.limit) || 50)));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/philadelphia/mortgages/related', cors(), async (req, res) => {
+  const b = req.body || {};
+  try { res.json(await phillyMortgages.applyRelated(PHILLY_MORTGAGES_FILE, String(b.doc || ''), String(b.html || ''))); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/philadelphia/mortgages/copy', cors(), express.raw({ type: () => true, limit: '40mb' }), async (req, res) => {
+  try {
+    // ?background=1: answer at once and read the scan while the script fetches the next one.
+    if (req.query.background) return res.json(phillyMortgages.queueCopy(PHILLY_MORTGAGES_FILE, String(req.query.doc || ''), req.body));
+    res.json(await phillyMortgages.applyCopy(PHILLY_MORTGAGES_FILE, String(req.query.doc || ''), req.body));
+  }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/philadelphia/mortgages/copy-failed', cors(), async (req, res) => {
+  const b = req.body || {};
+  try { res.json(await phillyMortgages.copyFailed(PHILLY_MORTGAGES_FILE, String(b.doc || ''), b.error)); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/philadelphia/mortgages/status', async (req, res) => {
+  const out = phillyMortgages.status();
+  out.reading = phillyMortgages.readingCount();
+  try {
+    const store = await phillyMortgages.snapshot(PHILLY_MORTGAGES_FILE);
+    const docs = Object.values(store.docs || {});
+    out.totals = { houses: Object.keys(store.parcels || {}).length, mortgages: docs.length, open: docs.filter(d => d.status === 'open').length, paid: docs.filter(d => d.status === 'paid').length, amounts: docs.filter(d => d.amount != null || d.manualAmount != null).length, notChecked: docs.filter(d => !d.relatedAt).length };
+  } catch (e) {}
+  res.json(out);
+});
+app.post('/api/philadelphia/mortgages/:doc/amount', async (req, res) => {
+  const raw = req.body && req.body.amount;
+  const amount = raw == null || raw === '' ? null : Number(String(raw).replace(/[$,\s]/g, ''));
+  if (amount != null && !(amount > 0)) return res.status(400).json({ error: 'Enter a dollar amount' });
+  try { await phillyMortgages.setManualAmount(PHILLY_MORTGAGES_FILE, req.params.doc, amount); res.json({ success: true, amount }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 app.post('/api/sheriff/philadelphia/refresh', async (req, res) => {
   if (!isOwner(req.headers['x-auth-token'])) return res.status(403).json({ error: 'Owner password required' });
   try {
@@ -2099,10 +2177,17 @@ app.get(COUNTY_API, checkAuth, async (req, res) => {
     const annotations = await readAnnotations(county);
     let logIndex = {};
     if (county.hasLog) { try { logIndex = await camdenLogCaseIndex(county); } catch (e) { console.warn(`${county.label} Log index failed:`, e.message); } }
-    let phlSale = null;
-    if (county.isPhilly) { try { phlSale = (await phillySheriffByParcel()).on; } catch (e) { console.warn('Philadelphia sheriff list read failed:', e.message); } }
+    let phlSale = null, phlMortgages = null;
+    if (county.isPhilly) {
+      try { phlSale = (await phillySheriffByParcel()).on; } catch (e) { console.warn('Philadelphia sheriff list read failed:', e.message); }
+      try { phlMortgages = await phillyMortgages.snapshot(PHILLY_MORTGAGES_FILE); } catch (e) { console.warn('Philadelphia mortgages read failed:', e.message); }
+    }
     let cases = (data.cases || []).map(c => {
       if (phlSale && c.opa && c.opa.parcel) c = philly.withSheriffListing(c, phlSale.get(String(c.opa.parcel)));
+      if (phlMortgages && c.opa && c.opa.parcel) {
+        const mortgages = phillyMortgages.summarize(phlMortgages, c.opa.parcel, { marketValue: c.opa.marketValue, complaint: phillyComplaintOf(c) });
+        if (mortgages) c = Object.assign({}, c, { phl: Object.assign({}, c.phl || {}, { mortgages }) });
+      }
       const scored = county.isPhilly ? philly.finishPhillyScore(scoreCamdenCase(c)) : scoreCamdenCase(c);
       const inLog = logIndex[c.instrumentNumber] || null;
       const ann = annotations[c.instrumentNumber] || {};

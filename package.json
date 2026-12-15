@@ -21,7 +21,8 @@
     "pdf-lib": "^1.17.1",
     "puppeteer": "^22.0.0",
     "puppeteer-extra": "^3.3.6",
-    "puppeteer-extra-plugin-stealth": "^2.11.2"
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "tesseract.js": "^5.1.1"
   },
   "overrides": {
     "exceljs": {

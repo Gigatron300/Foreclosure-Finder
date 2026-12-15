@@ -1488,7 +1488,32 @@
                 up.querySelector('h3').textContent = 'Cases come from the Philadelphia Docket Lookup script';
                 up.querySelector('p').textContent = 'Load the court\'s Conciliation Conference list into the script on the Philadelphia civil docket site; each docket it reads shows up here.';
                 up.querySelectorAll('#csvUpload, label[for="csvUpload"]').forEach(el => { el.style.display = 'none'; });
+                const box = document.createElement('div');
+                box.id = 'mortgageLookup';
+                box.style.cssText = 'margin-top:12px;padding:10px 12px;border:1px solid var(--border-strong);border-radius:8px;font-size:0.82rem;text-align:left;';
+                box.innerHTML = '<b>Mortgage amounts</b> <span id="mlStatus" style="color:var(--ink-2);">checking…</span>' +
+                    '<div style="margin-top:4px;color:var(--ink-2);">Filled in by the Philadelphia Records Lookup script: open <a href="https://epayss.phila-records.com/web/action/ACTIONGROUP1076S1" target="_blank" rel="noopener">the Records site</a> and press Start in the script\'s panel; when the site wants its captcha, the panel links to it.</div>';
+                up.appendChild(box);
+                refreshMortgageStatus();
+                setInterval(refreshMortgageStatus, 30000);
             });
+        }
+
+        // Philadelphia mortgage lookup progress (server: scrapers/philly-mortgages.js).
+        async function refreshMortgageStatus() {
+            const el = document.getElementById('mlStatus');
+            if (!el || !authToken) return;
+            let st;
+            try {
+                const r = await fetch('/api/philadelphia/mortgages/status', { headers: { 'X-Auth-Token': authToken } });
+                st = await r.json();
+                if (!r.ok) throw new Error(st.error || ('HTTP ' + r.status));
+            } catch (e) { el.textContent = e.message; return; }
+            const t = st.totals || {};
+            const parts = [];
+            if (t.mortgages) parts.push(`${t.houses} houses, ${t.mortgages} mortgages: ${t.open} open, ${t.paid} paid, ${t.amounts} amounts${t.notChecked ? ', ' + t.notChecked + ' not checked yet' : ''}`);
+            if (st.lastActivity) parts.push('last update ' + new Date(st.lastActivity).toLocaleString());
+            el.textContent = parts.join(' · ') || 'Not run yet.';
         }
         (function () {
             const setText = (sel, html) => { const el = document.querySelector(sel); if (el) el.innerHTML = html; };
@@ -2925,6 +2950,7 @@
         }
 
         async function loadData(forceRefresh = false) {
+            if (PHILLY_VIEW) refreshMortgageStatus();
             const grid = document.getElementById('casesGrid');
             const sortBy = document.getElementById('sortBy').value;
             const selectedDealStages = getSelectedCheckboxValues('dealStageFilterOptions');
@@ -3829,14 +3855,73 @@
             const o = c.opa || {};
             const debt = p.judgmentAmount || p.complaintAmount || null;
             const mv = o.marketValue || null;
-            const equity = mv && debt ? mv - debt : null;
+            const m = p.mortgages;
+            const others = m ? m.otherOpenTotal || 0 : 0;
+            // The other open mortgages count against equity once their amounts are read.
+            const equity = m && m.equity != null && !p.judgmentAmount ? m.equity : (mv && debt ? mv - debt - others : null);
+            const partial = m && (m.equityPartial || (!m.foreclosingFound && m.openCount > 0 && debt));
             const items = [];
             if (mv) items.push(`<div class="value-item" title="The city's 2026 market value (OPA)"><div class="value-amount">${money0(mv)}</div><div class="value-label">Market Value</div></div>`);
             if (debt) items.push(`<div class="value-item" title="${p.judgmentAmount ? 'Judgment amount' : 'Amount claimed in the complaint'}"><div class="value-amount">${money0(debt)}</div><div class="value-label">${p.judgmentAmount ? 'Judgment' : 'Debt'}</div></div>`);
-            if (equity != null) items.push(`<div class="value-item" title="Market value minus the debt. Taxes, other liens and costs not included."><div class="value-amount" style="color:${equity >= 0 ? 'var(--success)' : 'var(--danger)'}">${equity < 0 ? '−' : ''}${money0(Math.abs(equity))}</div><div class="value-label">Equity est.</div></div>`);
+            if (m && m.otherOpenCount) items.push(`<div class="value-item" title="Original amounts of the owner's other open mortgages (not the one being foreclosed)${m.otherOpenUnknown ? '; ' + m.otherOpenUnknown + ' amount(s) not read yet' : ''}"><div class="value-amount">${others ? money0(others) : '?'}${m.otherOpenUnknown && others ? '+' : ''}</div><div class="value-label">Other mortgages</div></div>`);
+            if (equity != null) items.push(`<div class="value-item" title="Market value minus the debt${m && m.otherOpenCount ? ' and the other open mortgages (original amounts)' : ''}.${partial ? ' Some mortgage amounts are unknown, so equity may be lower.' : ''} Taxes, other liens and costs not included."><div class="value-amount" style="color:${equity >= 0 ? 'var(--success)' : 'var(--danger)'}">${equity < 0 ? '−' : ''}${money0(Math.abs(equity))}</div><div class="value-label">Equity est.${partial ? ' ?' : ''}</div></div>`);
             const size = [o.beds ? o.beds + ' bd' : '', o.baths ? o.baths + ' ba' : '', o.livableArea ? Number(o.livableArea).toLocaleString() + ' sf' : ''].filter(Boolean).join(' · ');
             if (size) items.push(`<div class="value-item"><div class="value-amount" style="font-size:0.85rem;">${size}</div><div class="value-label">Size</div></div>`);
             return items.length ? `<div class="value-row">${items.join('')}</div>` : '';
+        }
+        // Every mortgage the current owner signed, open or paid, with the amount read
+        // from the recorded document (server: scrapers/philly-mortgages.js).
+        function phillyMortgagesHtml(c) {
+            const m = (c.phl || {}).mortgages;
+            if (!m) return '';
+            const year = d => String(d || '').slice(0, 4);
+            const title = s => escHtml(String(s || '').toLowerCase().replace(/\b\w/g, ch => ch.toUpperCase()));
+            const rows = m.list.map(x => {
+                const paid = x.status === 'paid';
+                let amt;
+                if (x.amount != null) {
+                    const tip = x.confidence === 'entered' ? 'Amount you entered'
+                        : x.confidence === 'confirmed' ? 'Read from the document; the written-out amount matches the digits'
+                        : 'Read from the document, but the written-out amount was not readable. Check the document.';
+                    amt = `<span title="${escHtml(tip + (x.amountText ? '\n\n"' + x.amountText + '"' : ''))}">${x.amountKind === 'up to' ? 'up to ' : ''}${money0(x.amount)}${x.confidence === 'read' ? '?' : ''}${x.confidence === 'confirmed' ? ' ✓' : ''}</span>${x.amountAlt ? ` <span style="color:#d4a84a;" title="The written-out amount reads ${money0(x.amountAlt)}, the digits ${money0(x.amount)}. Open the document to see which is right, then use ✎.">(words say ${money0(x.amountAlt)})</span>` : ''}`;
+                } else if (paid) amt = '';
+                else if (x.pending && !x.error) amt = '<span style="color:var(--ink-2);" title="Waiting for the Philadelphia Records Lookup script">not read yet</span>';
+                else amt = `<span style="color:var(--warning);" title="${escHtml(x.error || x.ocrNote || 'Amount not found on the document')}">needs a look</span>`;
+                const holder = x.holder && x.holder !== x.lender ? ` → ${title(x.holder)}` : '';
+                const chip = paid ? `<span style="color:var(--success);border:1px solid var(--success);border-radius:10px;padding:0 6px;font-size:0.68rem;" title="${escHtml((x.paidType || 'Satisfaction') + ' recorded ' + (x.paidDate || ''))}">Paid ${year(x.paidDate)}</span>`
+                    : x.status === 'open' ? `<span style="color:var(--danger);border:1px solid var(--danger);border-radius:10px;padding:0 6px;font-size:0.68rem;" title="No satisfaction or release recorded">Open</span>`
+                    : '<span style="color:var(--ink-2);border:1px solid var(--border-strong);border-radius:10px;padding:0 6px;font-size:0.68rem;" title="Payoff not checked on the Records site yet">?</span>';
+                const flags = [x.foreclosing ? '<b title="Its lender or latest assignee matches the plaintiff">being foreclosed</b>' : '', x.modified ? '<span title="A modification (miscellaneous deed) is recorded against it">modified</span>' : '', x.brtMismatch ? `<span style="color:var(--warning);" title="The document shows OPA ${escHtml(x.brtMismatch)}">other OPA on document</span>` : ''].filter(Boolean).join(' · ');
+                const edit = paid ? '' : `<a href="#" onclick="event.preventDefault();editMortgageAmount('${x.doc}', ${x.amount != null ? x.amount : 'null'})" title="Enter or fix the amount" style="text-decoration:none;">✎</a>`;
+                return `<div style="display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;padding:3px 0;border-top:1px solid var(--border, #e7e5e4);${paid ? 'opacity:0.6;' : ''}">
+                    ${chip}<span style="min-width:2.4em;">${year(x.date)}</span>
+                    <span style="flex:1;min-width:10em;">${title(x.lender)}${holder}${flags ? `<div style="font-size:0.7rem;color:var(--ink-2);">${flags}</div>` : ''}</span>
+                    <span style="font-weight:600;">${amt}</span>
+                    <a href="${x.url}" target="_blank" rel="noopener" title="Free unofficial copy of document ${x.doc} (Department of Records; needs the site's captcha passed in this browser)">Doc</a>${edit}
+                </div>`;
+            }).join('');
+            const paidCount = m.list.filter(x => x.status === 'paid').length;
+            const unchecked = m.list.filter(x => x.status !== 'open' && x.status !== 'paid').length;
+            const notes = [];
+            if (m.olderMayBeMissing) notes.push('Owner bought before 2000 or no deed found: older mortgages may not show.');
+            if (unchecked) notes.push(unchecked + ' not checked for a payoff yet.');
+            if (m.openCount > 1 && !m.foreclosingFound && (c.phl || {}).complaintAmount) notes.push("Couldn't tell which mortgage the plaintiff holds.");
+            const head = m.list.length ? `Mortgages: ${m.openCount} open${paidCount ? ' · ' + paidCount + ' paid' : ''}${unchecked ? ' · ' + unchecked + ' unchecked' : ''}` : 'Mortgages: none recorded since the owner bought';
+            return `<details class="philly-mortgages" style="margin:6px 0;font-size:0.76rem;"${m.otherOpenCount ? ' open' : ''}>
+                <summary style="cursor:pointer;font-weight:600;">${head}${m.otherOpenCount ? ` <span style="color:var(--danger);">(${m.otherOpenCount} besides the one being foreclosed)</span>` : ''}</summary>
+                ${rows}
+                ${notes.length ? `<div style="color:var(--ink-2);font-size:0.7rem;margin-top:3px;">${notes.map(escHtml).join(' ')}</div>` : ''}
+            </details>`;
+        }
+        async function editMortgageAmount(doc, current) {
+            const v = prompt('Original mortgage amount for document ' + doc + ' (leave empty to go back to the amount read from the document):', current != null ? String(current) : '');
+            if (v === null) return;
+            const r = await fetch('/api/philadelphia/mortgages/' + encodeURIComponent(doc) + '/amount', {
+                method: 'POST', headers: { 'X-Auth-Token': authToken, 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: v.trim() })
+            });
+            const out = await r.json().catch(() => ({}));
+            if (!r.ok) return alert(out.error || 'Could not save the amount');
+            loadData(true);
         }
         function phillyStageHtml(c) {
             const p = c.phl || {};
@@ -4040,6 +4125,7 @@
                         ${isPA ? phillyStageHtml(c) : ''}
 
                         ${valueRow}
+                        ${isPA ? phillyMortgagesHtml(c) : ''}
 
                         <div class="property-details">
                             <div class="detail-item">

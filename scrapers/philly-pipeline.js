@@ -437,7 +437,10 @@ function phillyScoreAdjust(c) {
   const why = [];
   if (p.deceasedOwner) { pts += 10; why.push('Deceased owner / heirs (+10)'); }
   if ((p.signals || []).some(s => /not found/i.test(s))) { pts += 6; why.push('Owner not found at service (+6)'); }
-  const equity = c.opa && c.opa.marketValue && p.complaintAmount ? c.opa.marketValue - p.complaintAmount : null;
+  // With the open-mortgage lookup (scrapers/philly-mortgages.js) the other open mortgages count too.
+  const m = p.mortgages;
+  const equity = m && m.equity != null && !m.equityPartial ? m.equity
+    : c.opa && c.opa.marketValue && p.complaintAmount ? c.opa.marketValue - p.complaintAmount - ((m && m.otherOpenTotal) || 0) : null;
   if (equity != null && equity > 0 && c.opa.marketValue && equity / c.opa.marketValue >= 0.4) { pts += 6; why.push('Large equity cushion (+6)'); }
   if ((p.signals || []).some(s => /lawyer|contested/i.test(s))) { pts -= 6; why.push('Owner contesting (-6)'); }
   if ((p.stageNumber || 0) >= 3) { pts += 4; why.push('Past conciliation (+4)'); }
