@@ -211,42 +211,147 @@ function buildCase(summary, prev = null) {
   return c;
 }
 
-// Fills property facts from OPA for cards that have an address and were not checked yet.
+// Bumped when the fallback matching changes, so cards it missed are tried again once.
+const LOOSE_VERSION = 1;
+
+// "110-30 BYBERRY RD" -> { from: 110, to: 130, dir: '', name: 'BYBERRY', suffix: 'RD' }.
+function parseLocation(raw) {
+  const parts = String(raw || '').toUpperCase().replace(/[.,#]/g, ' ')
+    .replace(/\b(APT|APARTMENT|UNIT|FL|FLOOR|STE|SUITE)\b.*$/, '').replace(/\s+/g, ' ').trim().split(' ');
+  const m = /^(\d+)(?:-(\d+))?[A-Z]?$/.exec(parts[0] || '');
+  if (!m || parts.length < 2) return null;
+  const from = Number(m[1]);
+  let to = from;
+  // "110-30" is 110 to 130: the second number replaces the first one's last digits.
+  if (m[2]) to = Number(m[1].slice(0, Math.max(0, m[1].length - m[2].length)) + m[2]);
+  let rest = parts.slice(1);
+  let dir = '';
+  if (rest.length > 1 && DIRS[rest[0]]) { dir = DIRS[rest[0]]; rest = rest.slice(1); }
+  let suffix = '';
+  if (rest.length > 1 && SUFFIX[rest[rest.length - 1]]) { suffix = SUFFIX[rest[rest.length - 1]]; rest = rest.slice(0, -1); }
+  if (!rest.length) return null;
+  return { from, to: to >= from ? to : from, dir, name: rest.join(' '), suffix };
+}
+
+function opaFacts(c, opa, how, note) {
+  c.opa = {
+    parcel: opa.parcel_number,
+    owner: [opa.owner_1, opa.owner_2].filter(Boolean).join(' & '),
+    marketValue: opa.market_value || null,
+    livableArea: opa.total_livable_area || null,
+    beds: opa.number_of_bedrooms || null,
+    baths: opa.number_of_bathrooms || null,
+    stories: opa.number_stories || null,
+    category: opa.category_code_description || '',
+    building: opa.building_code_description || '',
+    mailing: [opa.mailing_street, opa.mailing_city_state].filter(Boolean).join(', ')
+  };
+  c.ownerOfRecord = c.opa.owner;
+  c.assessedValue = opa.market_value || null;
+  c.yearConstructed = opa.year_built ? Number(opa.year_built) || null : null;
+  c.buildingDesc = titleCase(opa.building_code_description || opa.category_code_description || '');
+  c.lastSalePrice = opa.sale_price > 100 ? opa.sale_price : null;
+  c.lastSaleDate = opa.sale_price > 100 && opa.sale_date ? usDate(String(opa.sale_date).slice(0, 10)) : null;
+  c.uspsZip = opa.zip_code ? String(opa.zip_code).slice(0, 5) : c.uspsZip;
+  c.lat = opa.lat;
+  c.lng = opa.lng;
+  c.propertyAddress = titleCase(opa.location) + (how !== 'exact' && opa.unit ? ' Unit ' + String(opa.unit).replace(/^0+(?=.)/, '') : '');
+  c.ownerMatchesDefendant = ownerMatches(opa, c.allDefendants || []);
+  c.opaMatch = how;
+  c.opaMatchNote = note || '';
+}
+
+// One OPA row per parcel, keeping the closest street spelling first.
+function pickLoose(rows, want, defendants) {
+  const owned = rows.filter(r => ownerMatches(r, defendants));
+  const parcels = new Set(rows.map(r => r.parcel_number));
+  // A condo building or two streets with the same name: only the defendant's own unit will do.
+  if (parcels.size > 1) return owned.length === 1 ? owned[0] : null;
+  return rows[0] || null;
+}
+
+// The docket's street did not match OPA exactly. Try the same house number on the same
+// street name, ignoring the direction and suffix ("S Farragut Ter" is OPA's
+// "FARRAGUT TER", "Devereaux St" is "DEVEREAUX AVE"), and house-number ranges
+// ("110 Byberry Rd" sits in condo building "110-30 BYBERRY RD").
+async function looseLookup(cases) {
+  const byName = new Map();
+  for (const c of cases) {
+    const want = parseLocation(c.docketStreet || c.propertyAddress);
+    if (!want) continue;
+    c._want = want;
+    if (!byName.has(want.name)) byName.set(want.name, []);
+    byName.get(want.name).push(c);
+  }
+  const names = Array.from(byName.keys());
+  for (let i = 0; i < names.length; i += 25) {
+    const chunk = names.slice(i, i + 25);
+    const where = chunk.map(n => `location LIKE ${sqlQuote('% ' + n + ' %')} OR location LIKE ${sqlQuote('% ' + n)}`).join(' OR ');
+    // Only the hundred blocks asked for, so long streets don't return thousands of rows.
+    const blocks = new Set();
+    for (const n of chunk) for (const c of byName.get(n)) blocks.add(String(Math.floor(c._want.from / 100) || ''));
+    const blockWhere = Array.from(blocks).map(b => b ? `location LIKE ${sqlQuote(b + '%')}` : `location ~ '^[0-9]{1,2}[^0-9]'`).join(' OR ');
+    const rows = await carto(`SELECT ${OPA_FIELDS} FROM opa_properties_public WHERE (${where}) AND (${blockWhere})`);
+    const parsed = rows.map(r => ({ r, loc: parseLocation(r.location) })).filter(x => x.loc);
+    for (const n of chunk) {
+      for (const c of byName.get(n)) {
+        const want = c._want;
+        const hits = parsed.filter(x => x.loc.name === want.name && want.from >= x.loc.from && want.from <= x.loc.to);
+        // Closest spelling first: same direction, then same suffix, then exact number.
+        const rank = x => (want.dir && x.loc.dir === want.dir ? 0 : want.dir || x.loc.dir ? 1 : 0) * 4
+          + (x.loc.suffix === want.suffix ? 0 : 2) + (x.loc.from === want.from ? 0 : 1);
+        hits.sort((a, b) => rank(a) - rank(b));
+        const best = hits.length ? rank(hits[0]) : null;
+        const opa = pickLoose(hits.filter(x => rank(x) === best).map(x => x.r), want, c.allDefendants || [])
+          || pickLoose(hits.map(x => x.r), want, c.allDefendants || []);
+        if (opa) opaFacts(c, opa, 'street', 'Docket address "' + (c.docketStreet || c.propertyAddress) + '" matched to the city record for ' + titleCase(opa.location) + (opa.unit ? ' Unit ' + opa.unit : ''));
+      }
+    }
+  }
+  for (const c of cases) delete c._want;
+}
+
+// The docket address is outside Philadelphia (often the owner's mailing address).
+// Look the defendant up by name in OPA; only a single parcel counts as a match.
+async function ownerLookup(cases) {
+  for (const c of cases) {
+    const names = (c.allDefendants || []).map(d => String(d || '').toUpperCase())
+      .filter(d => !/UNKNOWN|HEIR|ESTATE|OCCUPANT|UNITED STATES|SECRETARY|CITY OF|COMMONWEALTH|LLC|INC\b|BANK|TRUST/.test(d))
+      .map(d => d.split(',').map(x => x.trim()).filter(Boolean))
+      .filter(p => p.length >= 2 && p[0].length > 1 && p[1].length > 1)
+      .map(p => (p[0] + ' ' + p[1].split(/\s+/)[0]).replace(/[^A-Z' -]/g, ''));
+    if (!names.length) continue;
+    const where = Array.from(new Set(names)).slice(0, 4)
+      .map(n => `owner_1 LIKE ${sqlQuote(n + '%')} OR owner_2 LIKE ${sqlQuote(n + '%')}`).join(' OR ');
+    const rows = await carto(`SELECT ${OPA_FIELDS} FROM opa_properties_public WHERE ${where} LIMIT 20`);
+    const parcels = new Set(rows.map(r => r.parcel_number));
+    if (parcels.size === 1) opaFacts(c, rows[0], 'owner', 'Docket address is outside Philadelphia ("' + c.docketAddress + '"); the defendant owns one Philadelphia property, ' + titleCase(rows[0].location) + (rows[0].unit ? ' Unit ' + rows[0].unit : ''));
+  }
+}
+
+// Fills property facts from OPA for cards that have an address and were not checked yet,
+// and tries the fallback matching once for cards the exact address missed.
 async function enrichWithOpa(cases, { force = false } = {}) {
   const todo = cases.filter(c => c.propertyAddress && (force || !c.opaChecked));
-  if (!todo.length) return { checked: 0, matched: 0 };
-  const found = await lookupOpa(todo.map(c => c.propertyAddress));
   let matched = 0;
-  for (const c of todo) {
-    const opa = found[normalizeStreet(c.propertyAddress)];
-    c.opaChecked = true;
-    if (!opa) { c.opa = null; continue; }
-    matched++;
-    c.opa = {
-      parcel: opa.parcel_number,
-      owner: [opa.owner_1, opa.owner_2].filter(Boolean).join(' & '),
-      marketValue: opa.market_value || null,
-      livableArea: opa.total_livable_area || null,
-      beds: opa.number_of_bedrooms || null,
-      baths: opa.number_of_bathrooms || null,
-      stories: opa.number_stories || null,
-      category: opa.category_code_description || '',
-      building: opa.building_code_description || '',
-      mailing: [opa.mailing_street, opa.mailing_city_state].filter(Boolean).join(', ')
-    };
-    c.ownerOfRecord = c.opa.owner;
-    c.assessedValue = opa.market_value || null;
-    c.yearConstructed = opa.year_built ? Number(opa.year_built) || null : null;
-    c.buildingDesc = titleCase(opa.building_code_description || opa.category_code_description || '');
-    c.lastSalePrice = opa.sale_price > 100 ? opa.sale_price : null;
-    c.lastSaleDate = opa.sale_price > 100 && opa.sale_date ? usDate(String(opa.sale_date).slice(0, 10)) : null;
-    c.uspsZip = opa.zip_code ? String(opa.zip_code).slice(0, 5) : c.uspsZip;
-    c.lat = opa.lat;
-    c.lng = opa.lng;
-    c.propertyAddress = titleCase(opa.location);
-    c.ownerMatchesDefendant = ownerMatches(opa, c.allDefendants || []);
+  if (todo.length) {
+    const found = await lookupOpa(todo.map(c => c.propertyAddress));
+    for (const c of todo) {
+      const opa = found[normalizeStreet(c.propertyAddress)];
+      c.opaChecked = true;
+      if (!opa) { c.opa = null; c.opaMatch = null; c.opaMatchNote = ''; c.opaLoose = 0; continue; }
+      matched++;
+      opaFacts(c, opa, 'exact', '');
+    }
   }
-  return { checked: todo.length, matched };
+  const open = c => c.courtStatus !== 'CLOSED' && !c.opa && (force || (c.opaLoose || 0) < LOOSE_VERSION);
+  const missed = cases.filter(c => open(c) && c.propertyAddress && c.opaChecked);
+  const away = cases.filter(c => open(c) && !c.propertyAddress && c.docketAddress && !/PHILADELPHIA/i.test(c.docketAddress));
+  if (missed.length) await looseLookup(missed);
+  if (away.length) await ownerLookup(away);
+  let loose = 0;
+  for (const c of missed.concat(away)) { c.opaLoose = LOOSE_VERSION; if (c.opa) loose++; }
+  return { checked: todo.length, matched: matched + loose, loose, tried: missed.length + away.length };
 }
 
 // Urgency and reasons for a Philadelphia card, replacing the NJ docket reading.

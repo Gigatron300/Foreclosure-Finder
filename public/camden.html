@@ -4035,7 +4035,7 @@
                             </div>
                         </div>
                         <div class="property-location"${townTitle}>${isPA
-                            ? `Philadelphia, PA${c.uspsZip ? ' ' + c.uspsZip : ''}${c.buildingDesc ? ' - ' + c.buildingDesc : ''}${c.opa && c.opa.parcel ? ` - <a href="https://property.phila.gov/?p=${c.opa.parcel}" target="_blank" rel="noopener" title="City property record (owner, assessments, sales)">OPA ${c.opa.parcel}</a>` : ''}`
+                            ? `Philadelphia, PA${c.uspsZip ? ' ' + c.uspsZip : ''}${c.buildingDesc ? ' - ' + c.buildingDesc : ''}${c.opa && c.opa.parcel ? ` - <a href="https://property.phila.gov/?p=${c.opa.parcel}" target="_blank" rel="noopener" title="City property record (owner, assessments, sales)">OPA ${c.opa.parcel}</a>` : ''}${c.opa && c.opaMatchNote ? ` <span style="color:#d4a84a;cursor:help" title="${escAttr(c.opaMatchNote)}. Check that this is the right house.">(${c.opaMatch === 'owner' ? 'matched by owner' : 'address matched loosely'})</span>` : ''}`
                             : `${displayTown}, NJ - Block ${c.block}, Lot ${c.lot}${c.buildingDesc ? ' - ' + c.buildingDesc : ''}`}</div>
                         ${isPA ? phillyStageHtml(c) : ''}
 

@@ -3180,6 +3180,19 @@ function phillyExclusive(fn) {
   return run;
 }
 
+async function retryPhillyAddresses() {
+  const county = PIPELINE_COUNTIES.philadelphia;
+  return phillyExclusive(async () => {
+    const data = await readJsonFileSafe(county.dataFile, null);
+    if (!data || !Array.isArray(data.cases)) return;
+    const result = await philly.enrichWithOpa(data.cases);
+    if (!result.tried && !result.checked) return;
+    data.enrichmentSummary = phillyEnrichmentSummary(data.cases);
+    await writeJsonAtomic(county.dataFile, data);
+    console.log(`🏠 Philadelphia addresses: ${result.loose} of ${result.tried} unmatched cards matched by the fallback`);
+  });
+}
+
 // Accepts docket summaries from the Philadelphia Docket Lookup script:
 // { cases: [summary, ...] } (summary = the script's summarize() output, with history).
 // The site password comes as ?token=, like the NJ court-status script.
@@ -3824,6 +3837,9 @@ ensureDataDir().then(() => {
         .then(n => n != null && console.log(`🏛  Philadelphia sheriff lists: ${n} listings`))
         .catch(e => console.warn('Philadelphia sheriff refresh failed:', e.message)), 15 * 1000);
     }).catch(() => {});
+    // Philadelphia cards the exact address lookup missed get the fallback matching
+    // (condo ranges, St/Ave and direction mix-ups, out-of-town owners) once.
+    setTimeout(() => retryPhillyAddresses().catch(e => console.warn('Philadelphia address retry failed:', e.message)), 30 * 1000);
     // First deploy (no outcome file yet) or a restart with pages still queued:
     // start the sheriff outcome batches a minute after boot instead of waiting for 5 AM.
     Promise.all(OUTCOME_COUNTIES.map(c => readJsonFileSafe(c.outcomesFile, null).then(s => ({ c, s }))))
