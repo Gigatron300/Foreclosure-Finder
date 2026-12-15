@@ -1286,6 +1286,7 @@
                             <label class="filter-dropdown-option"><input type="radio" name="addressFilterOption" value="" checked onchange="setSingleFilterValue('addressFilter', 'All Cases')"> <span>All Cases</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="addressFilterOption" value="true" onchange="setSingleFilterValue('addressFilter', 'With Address')"> <span>With Address</span></label>
                             <label class="filter-dropdown-option"><input type="radio" name="addressFilterOption" value="false" onchange="setSingleFilterValue('addressFilter', 'Missing Address')"> <span>Missing Address</span></label>
+                            <label class="filter-dropdown-option" title="Cases the map could not place: no address, or an address the property records don't match"><input type="radio" name="addressFilterOption" value="nomap" onchange="setSingleFilterValue('addressFilter', 'Not on Map')"> <span>Not on Map</span></label>
                         </div>
                     </div>
                 </div>
@@ -2960,6 +2961,11 @@
                     cases = cases.filter(c => !!c.propertyAddress);
                 } else if (addressFilter === 'false') {
                     cases = cases.filter(c => !c.propertyAddress);
+                } else if (addressFilter === 'nomap') {
+                    // Same test the map uses: no coordinates for the case. The locations
+                    // load with the map; when it hasn't been opened, load them now and redo.
+                    if (!camdenCoordsRequested) loadCamdenCoords().then(() => loadData());
+                    cases = camdenCoordsStatus ? cases.filter(c => !camdenCoords[mapCaseId(c)]) : [];
                 }
 
                 if (selectedTowns.length) {
