@@ -1,5 +1,5 @@
 // Groups the header tabs into county dropdowns, shared by every page:
-//   Sheriff Sales | Montgomery County ▾ | NJ Pipeline | Camden County ▾ | Burlington County ▾
+//   Sheriff Sales | Montgomery County ▾ | NJ Pipeline | Camden County ▾ | Burlington County ▾ | Philadelphia Pipeline ▾
 // The existing <a> tabs are moved into the menus, not copied, so everything
 // that already works on them keeps working: nav-access.js hiding tabs a
 // password can't open, the Camden tab reuse in camden-nav.js, and pages that
@@ -9,7 +9,9 @@
         { label: 'Montgomery County', match: /^\/(pipeline\.html|montco-track|montco-analyzer\.html)/ },
         // NJ Pipeline (/nj-pipeline, Camden and Burlington together) stays a top-level tab.
         { label: 'Camden County', match: /^\/(camden-track|camden-log\.html)/ },
-        { label: 'Burlington County', match: /^\/(burlington-track|burlington-log)/ }
+        { label: 'Burlington County', match: /^\/(burlington-track|burlington-log)/ },
+        // Philadelphia's Track and Log sit under its Pipeline.
+        { label: 'Philadelphia Pipeline', match: /^\/philadelphia-(pipeline|track|log)/ }
     ];
 
     function build() {

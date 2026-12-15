@@ -4,6 +4,7 @@ const fs = require('fs').promises;
 const path = require('path');
 const CONFIG = require('./config');
 const { scrapeCounty, applyBurlingtonTown } = require('./scrapers/civilview');
+const phillySheriff = require('./scrapers/philly-sheriff');
 
 // Camden's CivilView appears to fingerprint headless Chrome — fresh cookies
 // + 5min cooldown didn't unstick the detail-page block, but the same code
@@ -86,6 +87,13 @@ async function runScraper() {
       allProperties = allProperties.concat(properties);
       sourceCounts[county.name] = properties.length;
     }
+
+    // Philadelphia: the Sheriff's own lists (plain pages, no browser).
+    const phillyRows = await phillySheriff.rowsForScrape(
+      path.join(CONFIG.outputDir, 'philadelphia-sheriff.json'),
+      [...existingByPropertyId.values()].filter(p => p.county === 'Philadelphia'));
+    allProperties = allProperties.concat(phillyRows);
+    sourceCounts.Philadelphia = phillyRows.length;
 
     let preservedCount = 0;
     for (const prop of allProperties) {

@@ -1159,7 +1159,7 @@
                 <div class="title-group">
                     <h1>Sheriff Sales Finder</h1>
                     <p class="subtitle">Live data from sheriff sale listings</p>
-                    <p class="page-tag">Camden, Burlington + Montgomery County</p>
+                    <p class="page-tag">Camden, Burlington, Montgomery + Philadelphia</p>
                 </div>
                 <nav class="nav-links">
                     <a href="/" data-tab="sheriff" class="active">Sheriff Sales</a>
@@ -1171,6 +1171,9 @@
                     <a href="/camden-log.html" data-tab="camden">Camden Log</a>
                     <a href="/burlington-track" data-tab="burlington">Burlington Track</a>
                     <a href="/burlington-log" data-tab="burlington">Burlington Log</a>
+                    <a href="/philadelphia-pipeline" data-tab="philadelphia">Philadelphia Pipeline</a>
+                    <a href="/philadelphia-track" data-tab="philadelphia">Philadelphia Track</a>
+                    <a href="/philadelphia-log" data-tab="philadelphia">Philadelphia Log</a>
                 </nav>
             </div>
         </header>
@@ -1221,6 +1224,15 @@
                         <option value="Camden">Camden County, NJ</option>
                         <option value="Burlington">Burlington County, NJ</option>
                         <option value="Montgomery">Montgomery County, PA</option>
+                        <option value="Philadelphia">Philadelphia, PA</option>
+                    </select>
+                </div>
+                <div class="form-field">
+                    <label for="saleTypeFilter">Sale Type</label>
+                    <select id="saleTypeFilter">
+                        <option value="">All Sales</option>
+                        <option value="mortgage">Mortgage foreclosure</option>
+                        <option value="tax">Tax sale (Philadelphia)</option>
                     </select>
                 </div>
                 <div class="form-field">
@@ -1229,7 +1241,7 @@
                 </div>
                 <div class="form-field">
                     <label for="searchFilter">Search</label>
-                    <input type="text" id="searchFilter" placeholder="Address, town, name, sheriff #, docket...">
+                    <input type="text" id="searchFilter" placeholder="Address, town, name, sheriff #, docket, OPA #...">
                 </div>
             </div>
 
@@ -1611,6 +1623,9 @@
                 card.style.animationDelay = `${Math.min(index * 0.03, 0.5)}s`;
 
                 const sourceClass = prop.source === 'CivilView' ? 'source-civilview' : 'source-bid4assets';
+                // Philadelphia's lists have no debt or defendant: show the city's market value and owner.
+                const isPhl = prop.county === 'Philadelphia';
+                const sourceText = isPhl ? `Philadelphia Sheriff · ${prop.saleKind === 'tax' ? 'Tax sale' : 'Mortgage foreclosure'}` : `${prop.source} - ${prop.county}`;
                 // The card shows the municipality (Evesham Twp); Zillow, Maps and Street
                 // View know the mailing town (Marlton) better, so links use that when there is one.
                 const linkCity = prop.mailingCity || prop.city;
@@ -1650,14 +1665,14 @@
                                 <div class="property-location">${prop.city || ''}, ${prop.state || ''} ${prop.zipCode || ''}</div>
                             </div>
                             <div class="property-debt">
-                                <div class="debt-label">Debt Amount</div>
-                                <div class="debt-amount">${prop.debtAmount ? formatCurrency(prop.debtAmount) : 'N/A'}</div>
+                                <div class="debt-label">${isPhl ? 'Market Value' : 'Debt Amount'}</div>
+                                <div class="debt-amount">${isPhl ? (prop.marketValue ? formatCurrency(prop.marketValue) : 'N/A') : (prop.debtAmount ? formatCurrency(prop.debtAmount) : 'N/A')}</div>
                             </div>
                         </div>
                         <div class="property-body">
                             <div class="property-details">
                                 <div class="detail-item">
-                                    <span class="detail-label">Defendant</span>
+                                    <span class="detail-label">${isPhl ? 'Owner' : 'Defendant'}</span>
                                     <span class="detail-value">${truncate(prop.defendant, 40) || 'N/A'}</span>
                                 </div>
                                 <div class="detail-item">
@@ -1675,9 +1690,10 @@
                             </div>
                         </div>
                         <div class="property-footer">
-                            <span class="source-badge ${sourceClass}">${prop.source} - ${prop.county}</span>
+                            <span class="source-badge ${sourceClass}">${sourceText}</span>
                             <div class="property-links">
-                                <a href="${getCountySearchUrl(prop.county)}" target="_blank">View Source -></a>
+                                ${isPhl && prop.parcelNumber ? `<a href="https://property.phila.gov/?p=${encodeURIComponent(prop.parcelNumber)}" target="_blank">City record</a>` : ''}
+                                <a href="${isPhl ? (prop.detailUrl || getCountySearchUrl(prop.county)) : getCountySearchUrl(prop.county)}" target="_blank">View Source -></a>
                             </div>
                         </div>
                     </div>
@@ -1722,7 +1738,8 @@
             const countyUrls = {
                 'Camden': 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=1',
                 'Burlington': 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=3',
-                'Montgomery': 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=23'
+                'Montgomery': 'https://salesweb.civilview.com/Sales/SalesSearch?countyId=23',
+                'Philadelphia': 'https://phillysheriff.com/property-listing/'
             };
             return countyUrls[county] || 'https://salesweb.civilview.com/';
         }
@@ -1757,6 +1774,7 @@
             const maxDebt = num('maxDebt');
             const minDebt = num('minDebt');
             const county = document.getElementById('countyFilter').value;
+            const saleType = document.getElementById('saleTypeFilter').value;
             const city = document.getElementById('cityFilter').value.trim().toLowerCase();
             const terms = document.getElementById('searchFilter').value.toLowerCase().split(/\s+/).filter(Boolean);
 
@@ -1764,15 +1782,26 @@
                 if (maxDebt != null && !(p.debtAmount <= maxDebt)) return false;
                 if (minDebt != null && !(p.debtAmount >= minDebt)) return false;
                 if (county && p.county !== county) return false;
+                if (saleType === 'tax' && p.saleKind !== 'tax') return false;
+                if (saleType === 'mortgage' && p.saleKind === 'tax') return false;
                 // City matches the municipality or the mailing town (Evesham Twp or Marlton).
                 if (city && ![p.city, p.mailingCity, p.township].some(v => String(v || '').toLowerCase().includes(city))) return false;
                 if (terms.length) {
                     const haystack = [p.address, p.city, p.mailingCity, p.township, p.zipCode, p.county,
-                        p.defendant, p.plaintiff, p.sheriffNumber, p.courtCase, p.status, p.attorney]
+                        p.defendant, p.plaintiff, p.sheriffNumber, p.courtCase, p.status, p.attorney,
+                        p.parcelNumber, p.bookWrit, p.saleType]
                         .map(v => String(v || '')).join(' ').toLowerCase();
                     if (!terms.every(t => haystack.includes(t))) return false;
                 }
                 return true;
+            });
+
+            // Lowest debt first; listings with no debt figure (Philadelphia) after, by sale date.
+            const saleTime = p => { const m = String(p.salesDate || '').match(/(\d+)\/(\d+)\/(\d{4})/); return m ? Date.UTC(+m[3], +m[1] - 1, +m[2]) : Infinity; };
+            filteredProperties.sort((a, b) => {
+                const da = a.debtAmount > 0, db = b.debtAmount > 0;
+                if (da !== db) return da ? -1 : 1;
+                return da ? a.debtAmount - b.debtAmount : saleTime(a) - saleTime(b);
             });
 
             document.getElementById('matchCount').textContent = filteredProperties.length;
@@ -1799,6 +1828,7 @@
             });
         });
         document.getElementById('countyFilter').addEventListener('change', applyFilters);
+        document.getElementById('saleTypeFilter').addEventListener('change', applyFilters);
     </script>
 </body>
 </html>

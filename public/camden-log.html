@@ -7,10 +7,10 @@
 <script src="/nav-access.js"></script>
 <script>
 /* One page, two logs: /camden-log.html and /burlington-log (same team, separate tables). */
-window.LOG_COUNTY = /^\/burlington/.test(location.pathname) ? "burlington" : "camden";
-window.COUNTY_LABEL = LOG_COUNTY === "burlington" ? "Burlington" : "Camden";
+window.LOG_COUNTY = (location.pathname.match(/^\/(burlington|philadelphia)/) || [0, "camden"])[1];
+window.COUNTY_LABEL = { camden: "Camden", burlington: "Burlington", philadelphia: "Philadelphia" }[LOG_COUNTY];
 window.LOG_API = "/api/" + LOG_COUNTY + "/log";
-window.PIPELINE_PATH = "/nj-pipeline";
+window.PIPELINE_PATH = window.LOG_COUNTY === "philadelphia" ? "/philadelphia-pipeline" : "/nj-pipeline";
 </script>
 <script src="/camden-nav.js"></script>
 <title>Camden County Log | Blake Management</title>
@@ -570,6 +570,9 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
       <a href="/camden-log.html" data-tab="camden" class="active">Camden Log</a>
       <a href="/burlington-track" data-tab="burlington">Burlington Track</a>
       <a href="/burlington-log" data-tab="burlington">Burlington Log</a>
+      <a href="/philadelphia-pipeline" data-tab="philadelphia">Philadelphia Pipeline</a>
+      <a href="/philadelphia-track" data-tab="philadelphia">Philadelphia Track</a>
+      <a href="/philadelphia-log" data-tab="philadelphia">Philadelphia Log</a>
     </nav>
   </div>
 </header>
@@ -848,6 +851,10 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     dw.hidden = !data.estimateDataWarning;
     dw.textContent = data.estimateDataWarning ? "⚠ Est. value data isn’t updating. " + data.estimateDataWarning : "";
     if (!data.stages.some(s => s.id === stage) && !(stage.startsWith("visit:") && data.users.includes(stage.slice(6)))) stage = "log";
+    // Philadelphia's Log has no team: everyone works as the one admin user.
+    // Not saved, so the NJ Logs keep the name picked there.
+    if (data.openTeam) me = { user: data.users[0], pin: "", reviewer: true };
+    else if (me && me.user === "ADMIN") me = null;
     if (me) me.reviewer = data.reviewers.includes(me.user);
     renderAll();
   }
@@ -1419,7 +1426,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
     };
     $("tabs").innerHTML = data.stages.map(s => tab(s.id, s.name)).join("") +
       '<span class="tab-sep" aria-hidden="true"></span>' +
-      data.users.map(u => tab("visit:" + u, u + " to visit", " visit")).join("");
+      (data.openTeam ? "" : data.users.map(u => tab("visit:" + u, u + " to visit", " visit")).join(""));
   }
 
   // Full text on hover for columns that cut text off.
@@ -1523,7 +1530,8 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 
   function renderWho() {
     const chip = $("whoChip");
-    if (!me) { chip.innerHTML = '<button class="btn" id="whoOpen">Pick who you are</button>'; }
+    if (data && data.openTeam) chip.innerHTML = "";
+    else if (!me) { chip.innerHTML = '<button class="btn" id="whoOpen">Pick who you are</button>'; }
     else chip.innerHTML = '<span class="who">' + avatar(me.user) + "<b>" + esc(me.user) + '</b><button class="linkish" id="whoOpen">Switch</button></span>';
     $("importBtn").style.display = me && me.reviewer && LOG_COUNTY === "camden" ? "" : "none";
     $("columnsBtn").style.display = me && me.reviewer ? "" : "none";

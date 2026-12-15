@@ -34,6 +34,8 @@ const allLogColumns = data => Object.values(STAGE_LAYOUTS).reduce((all, l) => al
 const { importWorkbook: importCamdenWorkbook } = require('./scrapers/camden-log-import');
 const sheriffOutcomes = require('./scrapers/sheriff-outcomes');
 const { estimateValue, parseParcelText, dataWarning, METHOD_VERSION } = require('./scrapers/value-estimate');
+const philly = require('./scrapers/philly-pipeline');
+const phillySheriff = require('./scrapers/philly-sheriff');
 // NOTE: nj-courts-status.js Puppeteer scraper removed - NJ Courts blocks datacenter IPs with CAPTCHA
 // Court status is now checked via browser-based bookmarklet (court-status-bookmarklet.js)
 
@@ -54,6 +56,26 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.text({ limit: '10mb', type: 'text/csv' }));
 
 const DATA_FILE = path.join(CONFIG.outputDir, CONFIG.outputFile);
+// Every Philadelphia sheriff listing ever seen, with its status history (scrapers/philly-sheriff.js).
+const PHILLY_SHERIFF_FILE = path.join(CONFIG.outputDir, 'philadelphia-sheriff.json');
+
+// OPA number -> listing still on the Philadelphia sale lists (mortgage beats tax
+// when a house is on both), and -> the latest listing that left them.
+async function phillySheriffByParcel() {
+  const store = await phillySheriff.readStore(PHILLY_SHERIFF_FILE);
+  const on = new Map(), off = new Map();
+  for (const r of Object.values(store.listings || {})) {
+    if (!r.parcelNumber) continue;
+    if (r.onList) {
+      const prev = on.get(r.parcelNumber);
+      if (!prev || (prev.saleKind === 'tax' && r.saleKind !== 'tax')) on.set(r.parcelNumber, r);
+    } else {
+      const prev = off.get(r.parcelNumber);
+      if (!prev || String(r.offListSince) > String(prev.offListSince)) off.set(r.parcelNumber, r);
+    }
+  }
+  return { on, off };
+}
 const PIPELINE_DATA_FILE = path.join(CONFIG.outputDir, PIPELINE_FILE);
 const CSV_FILE = path.join(CONFIG.outputDir, 'montco-cases.csv');
 // User-entered payoff inputs per MontCo case (pasted Recorder index, other liens,
@@ -105,15 +127,41 @@ const PIPELINE_COUNTIES = {
     enrichCacheFile: path.join(CONFIG.outputDir, 'burlington-enrichment-cache.json'),
     coordsFile: path.join(CONFIG.outputDir, 'burlington-coords.json'),
     enrich: { running: false, last: null }
+  },
+  // Philadelphia: mortgage foreclosures from the court's conciliation lists, each case
+  // read from its docket by the Philadelphia Docket Lookup Tampermonkey script and posted
+  // to /api/philadelphia/dockets. No lis pendens CSV; property facts come from the city's
+  // OPA data (scrapers/philly-pipeline.js), which also carries the map coordinates.
+  philadelphia: {
+    key: 'philadelphia', label: 'Philadelphia', hasLog: true, isPhilly: true,
+    // No team list: everyone who opens the Philadelphia Log is an admin, and it keeps
+    // its own contacts so the Partner password never sees the NJ ones.
+    openLog: true,
+    contactsFile: path.join(CONFIG.outputDir, 'philadelphia-log-contacts.json'),
+    parseCSV: () => { throw new Error('Philadelphia cases come from the Philadelphia Docket Lookup script, not a CSV upload'); },
+    logFile: path.join(CONFIG.outputDir, 'philadelphia-log.json'),
+    civilViewId: null, outcomesFile: null, outcomeScan: null,
+    csvFile: path.join(CONFIG.outputDir, 'philadelphia-dockets.csv'),
+    dataFile: path.join(CONFIG.outputDir, 'philadelphia-pipeline.json'),
+    refreshBatchFile: path.join(CONFIG.outputDir, 'philadelphia-court-refresh-batch.json'),
+    annotationsFile: path.join(CONFIG.outputDir, 'philadelphia-annotations.json'),
+    enrichCacheFile: path.join(CONFIG.outputDir, 'philadelphia-enrichment-cache.json'),
+    coordsFile: path.join(CONFIG.outputDir, 'philadelphia-coords.json'),
+    coordsLookup: philly.coordsLookup,
+    enrich: { running: false, last: null }
   }
 };
 const CAMDEN = PIPELINE_COUNTIES.camden;
 for (const c of Object.values(PIPELINE_COUNTIES)) if (c.hasLog) c.logStore = new CamdenLogStore(c.logFile);
-// Contacts (plaintiffs, servicers, attorneys): one list shared by every county Log.
+// Contacts (plaintiffs, servicers, attorneys): one list shared by the NJ Logs;
+// a county with its own contactsFile (Philadelphia) keeps a separate list.
 const logContacts = new JsonStore(path.join(CONFIG.outputDir, 'log-contacts.json'), () => ({ contacts: {} }));
-async function contactsById() { return (await logContacts.read()).contacts || {}; }
+for (const c of Object.values(PIPELINE_COUNTIES)) {
+  c.contactsStore = c.contactsFile ? new JsonStore(c.contactsFile, () => ({ contacts: {} })) : logContacts;
+}
+async function contactsById(county = CAMDEN) { return (await county.contactsStore.read()).contacts || {}; }
 // Route prefix matching every pipeline county; handlers read it with countyOf(req).
-const COUNTY_API = '/api/:county(camden|burlington)';
+const COUNTY_API = '/api/:county(camden|burlington|philadelphia)';
 function countyOf(req) {
   return PIPELINE_COUNTIES[String((req.params && req.params.county) || 'camden').toLowerCase()] || CAMDEN;
 }
@@ -351,8 +399,8 @@ async function markCourtRefreshBatchProgress(batchId, instrumentNumber, status =
 
 // Tabs a password can open, or null when it isn't a site password at all.
 function tabsFor(token) {
-  if (token && token === SITE_PASSWORD) return ['sheriff', 'montco', 'camden', 'burlington'];
-  if (PARTNER_PASSWORD && token === PARTNER_PASSWORD) return ['sheriff', 'montco'];
+  if (token && token === SITE_PASSWORD) return ['sheriff', 'montco', 'camden', 'burlington', 'philadelphia'];
+  if (PARTNER_PASSWORD && token === PARTNER_PASSWORD) return ['sheriff', 'montco', 'philadelphia'];
   return null;
 }
 
@@ -582,7 +630,7 @@ app.get('/camden-track', (req, res) => {
 // NJ Pipeline: Camden and Burlington on one page (the Camden page, which loads every
 // county the password opens). Burlington Track is the same page reading its county
 // from the URL.
-app.get(['/nj-pipeline', '/burlington-track'], (req, res) => {
+app.get(['/nj-pipeline', '/philadelphia-pipeline', '/burlington-track', '/philadelphia-track'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'camden.html'));
 });
 // The old per-county pipeline pages open the NJ Pipeline with that county picked,
@@ -594,7 +642,7 @@ app.get(['/camden.html', '/burlington.html'], (req, res) => {
   res.redirect(302, '/nj-pipeline?' + params.toString());
 });
 // Burlington Log: the Camden Log page, reading the county from the URL.
-app.get('/burlington-log', (req, res) => {
+app.get(['/burlington-log', '/philadelphia-log'], (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'camden-log.html'));
 });
 
@@ -754,6 +802,24 @@ app.post('/api/scrape', checkAuth, async (req, res) => {
 
 app.get('/api/scrape/status', checkAuth, (req, res) => {
   res.json({ inProgress: isScrapingInProgress, lastStatus: lastScrapeStatus });
+});
+
+// Philadelphia's sheriff lists only (two plain pages, seconds), between nightly scrapes.
+async function refreshPhillySheriffOnly() {
+  if (isScrapingInProgress) return null;
+  isScrapingInProgress = true;
+  try { return await phillySheriff.refreshPropertiesFile(DATA_FILE, PHILLY_SHERIFF_FILE); }
+  finally { isScrapingInProgress = false; }
+}
+app.post('/api/sheriff/philadelphia/refresh', async (req, res) => {
+  if (!isOwner(req.headers['x-auth-token'])) return res.status(403).json({ error: 'Owner password required' });
+  try {
+    const n = await refreshPhillySheriffOnly();
+    if (n == null) return res.status(429).json({ error: 'A sheriff scrape is already running' });
+    res.json({ listings: n });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // One-shot seed endpoint. Bootstrap path for Camden — its CivilView walls
@@ -2019,7 +2085,7 @@ const countyCoordsHandlers = Object.fromEntries(Object.values(PIPELINE_COUNTIES)
   label: cfg.key,
   dataFile: cfg.dataFile,
   cacheFile: cfg.coordsFile,
-  lookup: camdenCoords,
+  lookup: cfg.coordsLookup || camdenCoords,
   idOf: c => c.instrumentNumber
 })]));
 app.get(COUNTY_API + '/coords', checkAuth, (req, res) => countyCoordsHandlers[countyOf(req).key](req, res));
@@ -2033,8 +2099,11 @@ app.get(COUNTY_API, checkAuth, async (req, res) => {
     const annotations = await readAnnotations(county);
     let logIndex = {};
     if (county.hasLog) { try { logIndex = await camdenLogCaseIndex(county); } catch (e) { console.warn(`${county.label} Log index failed:`, e.message); } }
+    let phlSale = null;
+    if (county.isPhilly) { try { phlSale = (await phillySheriffByParcel()).on; } catch (e) { console.warn('Philadelphia sheriff list read failed:', e.message); } }
     let cases = (data.cases || []).map(c => {
-      const scored = scoreCamdenCase(c);
+      if (phlSale && c.opa && c.opa.parcel) c = philly.withSheriffListing(c, phlSale.get(String(c.opa.parcel)));
+      const scored = county.isPhilly ? philly.finishPhillyScore(scoreCamdenCase(c)) : scoreCamdenCase(c);
       const inLog = logIndex[c.instrumentNumber] || null;
       const ann = annotations[c.instrumentNumber] || {};
       // Migrate old single userTag to array
@@ -2120,33 +2189,42 @@ const TRACKER_PINS = Object.fromEntries((process.env.TRACKER_PINS || '').split('
   .filter(([u, pin]) => u && pin)
   .map(([u, pin]) => [u.toUpperCase(), pin]));
 
+// The NJ Logs' team. Philadelphia (openLog) has no members: every request is ADMIN,
+// with every right (sign-off, delete, columns, settings).
+const NJ_TEAM = { open: false, users: TRACKER_USERS, reviewers: TRACKER_REVIEWERS, signers: TRACKER_SIGNERS, pins: TRACKER_PINS };
+const OPEN_TEAM = { open: true, users: ['ADMIN'], reviewers: ['ADMIN'], signers: ['ADMIN'], pins: {} };
+function teamOf(county) { return county && county.openLog ? OPEN_TEAM : NJ_TEAM; }
+
 function samePin(a, b) {
   const x = Buffer.from(String(a || '')); const y = Buffer.from(String(b || ''));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
 
 // Resolves who is making a log request, or an { error, status } to send back.
-function trackerIdentity(user, pin) {
+function trackerIdentity(user, pin, team = NJ_TEAM) {
+  if (team.open) return { user: team.users[0], reviewer: true };
   user = String(user || '').trim().toUpperCase();
-  if (!TRACKER_USERS.includes(user)) return { error: 'Pick who you are first', status: 401 };
-  const reviewer = TRACKER_REVIEWERS.includes(user);
-  const needed = TRACKER_PINS[user];
+  if (!team.users.includes(user)) return { error: 'Pick who you are first', status: 401 };
+  const reviewer = team.reviewers.includes(user);
+  const needed = team.pins[user];
   if (needed && !samePin(pin, needed)) return { error: 'Wrong PIN', status: 401 };
   return { user, reviewer };
 }
 
 function requireTracker(req, res, next) {
-  const who = trackerIdentity(req.headers['x-tracker-user'], req.headers['x-tracker-pin']);
+  const team = teamOf(countyOf(req));
+  const who = trackerIdentity(req.headers['x-tracker-user'], req.headers['x-tracker-pin'], team);
   if (who.error) return res.status(who.status).json({ error: who.error });
   req.tracker = who;
+  req.team = team;
   next();
 }
 function requireSigner(req, res, next) {
-  if (!req.tracker || !TRACKER_SIGNERS.includes(req.tracker.user)) return res.status(403).json({ error: `Only ${TRACKER_SIGNERS.join(' or ')} can sign off` });
+  if (!req.tracker || !req.team.signers.includes(req.tracker.user)) return res.status(403).json({ error: `Only ${req.team.signers.join(' or ')} can sign off` });
   next();
 }
 function requireReviewer(req, res, next) {
-  if (!req.tracker || !req.tracker.reviewer) return res.status(403).json({ error: `Only ${TRACKER_REVIEWERS.join(' and ')} can do that` });
+  if (!req.tracker || !req.tracker.reviewer) return res.status(403).json({ error: `Only ${req.team.reviewers.join(' and ')} can do that` });
   next();
 }
 
@@ -2278,6 +2356,28 @@ function afterSheriffScrape(counties = OUTCOME_COUNTIES) {
 app.get(COUNTY_API + '/sheriff-outcomes', async (req, res) => {
   const county = countyOf(req);
   try {
+    // Philadelphia: listings that left the Sheriff's sale lists, matched to cases by OPA number.
+    if (county.isPhilly) {
+      const { on, off } = await phillySheriffByParcel();
+      const data = await readJsonFileSafe(county.dataFile, null);
+      const byInstrument = {};
+      for (const c of (data && data.cases) || []) {
+        const parcel = c.opa && c.opa.parcel ? String(c.opa.parcel) : '';
+        const r = parcel && !on.has(parcel) ? off.get(parcel) : null;
+        if (!r) continue;
+        const key = sheriffOutcomes.statusKind(r.status);
+        const def = sheriffOutcomes.OUTCOMES[key] || sheriffOutcomes.OUTCOMES.OFF_LIST;
+        const date = phillySheriff.usDate(String(r.offListSince || '').slice(0, 10));
+        byInstrument[c.instrumentNumber] = {
+          instrumentNumber: c.instrumentNumber, county: 'philadelphia',
+          sheriffNumber: 'PHL-' + r.sheriffNumber, salesDate: r.salesDate, address: r.address, detailUrl: r.detailUrl,
+          statusHistory: r.statusHistory || [],
+          outcome: { key, label: def.label, tone: def.tone, advice: def.advice + ' Last listed as ' + r.status + ' for ' + r.salesDate + ' (' + r.saleType.toLowerCase() + ').', status: r.status, date }
+        };
+      }
+      return res.json({ lastScan: null, lastSummary: null, scanning: false, records: Object.values(byInstrument), byInstrument });
+    }
+    if (!county.outcomesFile) return res.json({ lastScan: null, lastSummary: null, scanning: false, records: [], byInstrument: {} });
     const store = await readJsonFileSafe(county.outcomesFile, null);
     const records = await resolvedSheriffOutcomes(county);
     const byInstrument = {};
@@ -2303,6 +2403,7 @@ app.get(COUNTY_API + '/sheriff-outcomes', async (req, res) => {
 app.post(COUNTY_API + '/sheriff-outcomes/scan', (req, res) => {
   if (!isOwner(req.headers['x-auth-token'])) return res.status(403).json({ error: 'Owner password required' });
   const county = countyOf(req);
+  if (!county.civilViewId) return res.json({ started: false, scanning: false });
   const already = !!outcomeChain;
   if (!already) afterSheriffScrape([county]);
   res.json({ started: !already, scanning: true });
@@ -2393,7 +2494,8 @@ async function runCamdenCardCleanup(county) {
   // 1) Cards tagged TRACK on the Pipeline but not in the log join the log in
   //    Continue to Track, logged and signed off by the owner (GC), so they stay
   //    on Camden Track once TRACK follows the log.
-  const owner = TRACKER_SIGNERS.includes('GC') ? 'GC' : (TRACKER_SIGNERS[0] || TRACKER_USERS[0]);
+  const team = teamOf(county);
+  const owner = team.signers.includes('GC') ? 'GC' : (team.signers[0] || team.users[0]);
   const cases = await readCamdenCasesForLog(county);
   const annotations0 = await readAnnotations(county);
   const match0 = buildCaseMatcher(cases);
@@ -2412,7 +2514,7 @@ async function runCamdenCardCleanup(county) {
       const tags = cardTagsOf(annotations0[inst] || {});
       if (!inst || !tags.includes('TRACK') || linked.has(inst)) continue;
       if (!c.propertyAddress) { out.skippedNoAddress++; continue; }
-      const address = `${c.propertyAddress}, ${c.town || c.resolvedMunicipality || ''}, NJ`.replace(', , ', ', ');
+      const address = `${c.propertyAddress}, ${c.town || c.resolvedMunicipality || ''}, ${c.state || 'NJ'}${c.state === 'PA' && c.uspsZip ? ' ' + c.uspsZip : ''}`.replace(', , ', ', ');
       const key = camdenStreetKey(address);
       if (streets.has(key)) { out.skippedDuplicate++; continue; }
       const p = blankProperty({
@@ -2465,7 +2567,7 @@ app.post(COUNTY_API + '/log/contacts', requireTracker, async (req, res) => {
     if (error) return res.status(400).json({ error });
     const now = new Date().toISOString();
     Object.assign(contact, { id: camdenLogId(), createdBy: req.tracker.user, createdAt: now, updatedBy: req.tracker.user, updatedAt: now });
-    const dup = await logContacts.update(data => {
+    const dup = await countyOf(req).contactsStore.update(data => {
       const d = Object.values(data.contacts).find(x => sameContact(x, contact));
       if (d && !req.body.allowDuplicate) return d;
       data.contacts[contact.id] = contact;
@@ -2479,7 +2581,7 @@ app.post(COUNTY_API + '/log/contacts', requireTracker, async (req, res) => {
 });
 app.patch(COUNTY_API + '/log/contacts/:id', requireTracker, async (req, res) => {
   try {
-    const result = await logContacts.update(data => {
+    const result = await countyOf(req).contactsStore.update(data => {
       const c = data.contacts[req.params.id];
       if (!c) return { status: 404, error: 'That contact was deleted' };
       const { contact, error } = cleanContact(req.body || {}, c);
@@ -2494,13 +2596,14 @@ app.patch(COUNTY_API + '/log/contacts/:id', requireTracker, async (req, res) => 
     res.status(500).json({ error: e.message });
   }
 });
-// Deleting a contact unlinks it from every county's properties; reach-outs keep the name.
+// Deleting a contact unlinks it from the properties of every Log sharing that contact list; reach-outs keep the name.
 app.delete(COUNTY_API + '/log/contacts/:id', requireTracker, requireReviewer, async (req, res) => {
   try {
     const id = req.params.id;
-    await logContacts.update(data => { delete data.contacts[id]; });
+    const store = countyOf(req).contactsStore;
+    await store.update(data => { delete data.contacts[id]; });
     for (const c of Object.values(PIPELINE_COUNTIES)) {
-      if (!c.logStore) continue;
+      if (!c.logStore || c.contactsStore !== store) continue;
       const used = Object.values((await c.logStore.read()).properties).some(p => (p.contactIds || []).includes(id));
       if (used) await c.logStore.update(data => {
         for (const p of Object.values(data.properties)) if ((p.contactIds || []).includes(id)) p.contactIds = p.contactIds.filter(x => x !== id);
@@ -2627,7 +2730,7 @@ app.post(COUNTY_API + '/log/properties/:id/estimate', requireTracker, async (req
 });
 
 app.post(COUNTY_API + '/log/identify', (req, res) => {
-  const who = trackerIdentity(req.body?.user, req.body?.pin);
+  const who = trackerIdentity(req.body?.user, req.body?.pin, teamOf(countyOf(req)));
   if (who.error) return res.status(who.status).json({ error: who.error });
   res.json({ success: true, ...who });
 });
@@ -2641,19 +2744,21 @@ app.get(COUNTY_API + '/log', async (req, res) => {
     const data = await county.logStore.read();
     const match = await camdenCourtMatcher(county);
     if (Object.values(data.properties).some(estimateDue)) fillEstimates(county).catch(() => {});
+    const team = teamOf(county);
     res.json({
       settings: data.settings,
-      users: TRACKER_USERS,
-      reviewers: TRACKER_REVIEWERS,
-      signers: TRACKER_SIGNERS,
+      openTeam: team.open,
+      users: team.users,
+      reviewers: team.reviewers,
+      signers: team.signers,
       signoffStages: SIGNOFF_STAGES,
-      pinUsers: Object.keys(TRACKER_PINS),
+      pinUsers: Object.keys(team.pins),
       columns: data.columns,
       reoColumns: data.reoColumns,
       sheriffColumns: data.sheriffColumns,
       reachMethods: REACH_METHODS,
       estimateDataWarning: dataWarning(),
-      contacts: Object.values(await contactsById()),
+      contacts: Object.values(await contactsById(county)),
       contactRoles: CONTACT_ROLES,
       stages: CAMDEN_LOG_STAGES.map(id => ({ id, name: CAMDEN_LOG_STAGE_NAMES[id] })),
       properties: Object.values(data.properties).map(p => withCourt(p, match))
@@ -2671,11 +2776,11 @@ app.post(COUNTY_API + '/log/properties', requireTracker, async (req, res) => {
     const p = blankProperty({ loggedBy: req.tracker.user, loggedAt: now });
     const { stage: _stage, pursue: _pursue, comment: _comment, allowDuplicate: _dup, ...fields } = body;
     const ctxData = await county.logStore.read();
-    const err = applyPatch(p, fields, req.tracker.user, { users: TRACKER_USERS, columns: allLogColumns(ctxData), signers: TRACKER_SIGNERS, contacts: await contactsById() });
+    const err = applyPatch(p, fields, req.tracker.user, { users: req.team.users, columns: allLogColumns(ctxData), signers: req.team.signers, contacts: await contactsById(county) });
     if (err) return res.status(400).json({ error: err });
     if (!p.address) return res.status(400).json({ error: 'Address is required' });
     if (CAMDEN_LOG_STAGES.includes(body.stage)) {
-      const gate = signOffGate(p, body.stage, req.tracker.user, { signers: TRACKER_SIGNERS });
+      const gate = signOffGate(p, body.stage, req.tracker.user, { signers: req.team.signers });
       if (gate.error) return res.status(403).json({ error: gate.error });
       p.stage = body.stage;
       if (gate.autoSign) { p.signedOffBy = req.tracker.user; p.signedOffAt = now; }
@@ -2705,12 +2810,12 @@ app.post(COUNTY_API + '/log/properties', requireTracker, async (req, res) => {
 app.patch(COUNTY_API + '/log/properties/:id', requireTracker, async (req, res) => {
   const county = countyOf(req);
   try {
-    const contacts = await contactsById();
+    const contacts = await contactsById(county);
     const result = await county.logStore.update(data => {
       const p = data.properties[req.params.id];
       if (!p) return { status: 404, error: 'That property is no longer in the log' };
       const prevStage = p.stage;
-      const err = applyPatch(p, req.body || {}, req.tracker.user, { users: TRACKER_USERS, columns: allLogColumns(data), signers: TRACKER_SIGNERS, reviewer: req.tracker.reviewer, contacts });
+      const err = applyPatch(p, req.body || {}, req.tracker.user, { users: req.team.users, columns: allLogColumns(data), signers: req.team.signers, reviewer: req.tracker.reviewer, contacts });
       if (err) return { status: 400, error: err };
       return { property: p, prevStage };
     });
@@ -2908,7 +3013,7 @@ app.post(COUNTY_API + '/log/from-case', requireTracker, async (req, res) => {
     const c = pipelineCases.find(x => String(x.instrumentNumber) === inst);
     if (!c) return res.status(404).json({ error: `That case is not in the ${county.label} pipeline` });
     const address = String(req.body?.address || '').trim()
-      || (c.propertyAddress ? `${c.propertyAddress}, ${c.town || c.resolvedMunicipality || ''}, NJ`.replace(', , ', ', ') : '');
+      || (c.propertyAddress ? `${c.propertyAddress}, ${c.town || c.resolvedMunicipality || ''}, ${c.state || 'NJ'}${c.state === 'PA' && c.uspsZip ? ' ' + c.uspsZip : ''}`.replace(', , ', ', ') : '');
     if (!address) return res.status(400).json({ error: 'This case has no property address yet' });
 
     const match = buildCaseMatcher(pipelineCases);
@@ -2916,7 +3021,7 @@ app.post(COUNTY_API + '/log/from-case', requireTracker, async (req, res) => {
     // "PASS" typed on a card: pass it in the log (same sign-off rule as the log).
     const passing = req.body?.stage === 'pass';
     const passReason = String(req.body?.passReason || '').trim();
-    const ctx = { users: TRACKER_USERS, columns: null, signers: TRACKER_SIGNERS };
+    const ctx = { users: req.team.users, columns: null, signers: req.team.signers };
     const result = await county.logStore.update(data => {
       ctx.columns = data.columns;
       const key = camdenStreetKey(address);
@@ -2934,7 +3039,7 @@ app.post(COUNTY_API + '/log/from-case', requireTracker, async (req, res) => {
       }
       if (passing) {
         // Check the sign-off rule before creating anything.
-        const gate = signOffGate({ signedOffAt: null }, 'pass', req.tracker.user, { signers: TRACKER_SIGNERS });
+        const gate = signOffGate({ signedOffAt: null }, 'pass', req.tracker.user, { signers: req.team.signers });
         if (gate.error) return { error: gate.error };
       }
       const p = blankProperty({
@@ -2942,6 +3047,9 @@ app.post(COUNTY_API + '/log/from-case', requireTracker, async (req, res) => {
         docket: camdenDocketLabel(c.courtDocketNumber),
         caseLink: inst,
         lienType: LIEN_TYPE_FROM_PLAINTIFF[String(c.plaintiffType || '').toUpperCase()] || '',
+        // Philadelphia dockets carry the amount claimed (or the judgment).
+        debt: (c.phl && (c.phl.judgmentAmount || c.phl.complaintAmount)) || null,
+        plaintiff: (c.phl && c.primaryPlaintiff) || '',
         loggedBy: req.tracker.user,
         loggedAt: now
       });
@@ -3013,6 +3121,15 @@ app.post(COUNTY_API + '/enrich', checkAuth, async (req, res) => {
     const content = await fs.readFile(county.dataFile, 'utf8');
     let data = JSON.parse(content);
 
+    if (county.isPhilly) {
+      // Philadelphia: property facts from the city's OPA data, not the NJ parcel layer.
+      const result = await philly.enrichWithOpa(data.cases || [], { force: reverify });
+      data.enrichmentSummary = phillyEnrichmentSummary(data.cases || []);
+      await writeJsonAtomic(county.dataFile, data);
+      county.enrich.last = { completed: new Date().toISOString(), status: 'completed', totalCases: (data.cases || []).length, withAddress: (data.cases || []).filter(c => c.propertyAddress).length, enrichmentSummary: data.enrichmentSummary, checked: result.checked, testMode };
+      return;
+    }
+
     data = await enrichCamdenCases(data, { testMode, testLimit: 10, reverify });
 
     await fs.writeFile(county.dataFile, JSON.stringify(data, null, 2));
@@ -3034,6 +3151,76 @@ app.post(COUNTY_API + '/enrich', checkAuth, async (req, res) => {
     console.error(`${county.label} enrichment error:`, error);
   } finally {
     county.enrich.running = false;
+  }
+});
+
+// ============== PHILADELPHIA DOCKETS (from the Tampermonkey script) ==============
+async function writeJsonAtomic(file, data) {
+  await ensureDataDir();
+  const tmp = file + '.tmp';
+  await fs.writeFile(tmp, JSON.stringify(data, null, 2));
+  await fs.rename(tmp, file);
+}
+
+function phillyEnrichmentSummary(cases) {
+  const withAddress = cases.filter(c => c.propertyAddress).length;
+  const withOpa = cases.filter(c => c.opa).length;
+  return {
+    addressesFound: withAddress,
+    propertyRecordsFound: withOpa,
+    hitRate: cases.length ? Math.round(withAddress / cases.length * 100) + '%' : '0%'
+  };
+}
+
+// Docket posts arrive one every few seconds; this keeps their read-modify-write in order.
+let phillyWriteChain = Promise.resolve();
+function phillyExclusive(fn) {
+  const run = phillyWriteChain.then(fn, fn);
+  phillyWriteChain = run.catch(() => {});
+  return run;
+}
+
+// Accepts docket summaries from the Philadelphia Docket Lookup script:
+// { cases: [summary, ...] } (summary = the script's summarize() output, with history).
+// The site password comes as ?token=, like the NJ court-status script.
+app.options('/api/philadelphia/dockets', cors());
+app.post('/api/philadelphia/dockets', cors(), async (req, res) => {
+  const county = PIPELINE_COUNTIES.philadelphia;
+  const list = Array.isArray(req.body && req.body.cases) ? req.body.cases : (req.body && req.body.caseId ? [req.body] : []);
+  const valid = list.filter(s => s && /^\d{9}$/.test(String(s.caseId || '')) && !s.error);
+  if (!valid.length) return res.status(400).json({ error: 'No docket summaries in the request' });
+  try {
+    const result = await phillyExclusive(async () => {
+      const data = (await readJsonFileSafe(county.dataFile, null)) || { cases: [] };
+      data.cases = data.cases || [];
+      const byId = new Map(data.cases.map(c => [c.instrumentNumber, c]));
+      const touched = [];
+      let added = 0, updated = 0;
+      for (const summary of valid) {
+        const prev = byId.get(String(summary.caseId)) || null;
+        const next = philly.buildCase(summary, prev);
+        if (prev) { Object.keys(prev).forEach(k => delete prev[k]); Object.assign(prev, next); updated++; touched.push(prev); }
+        else { data.cases.push(next); byId.set(next.instrumentNumber, next); added++; touched.push(next); }
+      }
+      let opaError = null;
+      try { await philly.enrichWithOpa(touched); } catch (e) { opaError = e.message; console.warn('Philadelphia property lookup failed:', e.message); }
+      const now = new Date().toISOString();
+      data.processedAt = data.processedAt || now;
+      data.courtLastCheckedAt = now;
+      data.totalCases = data.cases.length;
+      data.summary = {
+        open: data.cases.filter(c => c.courtStatus === 'OPEN').length,
+        closed: data.cases.filter(c => c.courtStatus === 'CLOSED').length,
+        stayed: data.cases.filter(c => c.courtStatus === 'STAY').length
+      };
+      data.enrichmentSummary = phillyEnrichmentSummary(data.cases);
+      await writeJsonAtomic(county.dataFile, data);
+      return { added, updated, total: data.cases.length, opaError, matched: touched.filter(c => c.opa).length };
+    });
+    res.json(Object.assign({ success: true }, result));
+  } catch (e) {
+    console.error('Philadelphia docket upsert failed:', e);
+    res.status(500).json({ error: e.message });
   }
 });
 
@@ -3629,6 +3816,14 @@ ensureDataDir().then(() => {
     
     // Schedule automatic jobs
     scheduleNightlySheriffScrape();   // 2 AM ET
+    // Philadelphia's lists are two plain pages: read them soon after boot when the
+    // last read is missing or over 20 hours old (the nightly scrape reads them too).
+    phillySheriff.readStore(PHILLY_SHERIFF_FILE).then(store => {
+      if (store.lastFetched && Date.now() - Date.parse(store.lastFetched) < 20 * 3600000) return;
+      setTimeout(() => refreshPhillySheriffOnly()
+        .then(n => n != null && console.log(`🏛  Philadelphia sheriff lists: ${n} listings`))
+        .catch(e => console.warn('Philadelphia sheriff refresh failed:', e.message)), 15 * 1000);
+    }).catch(() => {});
     // First deploy (no outcome file yet) or a restart with pages still queued:
     // start the sheriff outcome batches a minute after boot instead of waiting for 5 AM.
     Promise.all(OUTCOME_COUNTIES.map(c => readJsonFileSafe(c.outcomesFile, null).then(s => ({ c, s }))))

@@ -1045,6 +1045,9 @@
                     <a href="/camden-log.html" data-tab="camden">Camden Log</a>
                     <a href="/burlington-track" data-tab="burlington">Burlington Track</a>
                     <a href="/burlington-log" data-tab="burlington">Burlington Log</a>
+                    <a href="/philadelphia-pipeline" data-tab="philadelphia">Philadelphia Pipeline</a>
+                    <a href="/philadelphia-track" data-tab="philadelphia">Philadelphia Track</a>
+                    <a href="/philadelphia-log" data-tab="philadelphia">Philadelphia Log</a>
                 </nav>
             </div>
         </header>
@@ -1368,9 +1371,9 @@
                     <p class="pass-modal-addr" id="passModalAddr"></p>
                     <label class="pass-modal-label" for="passModalReason">Why are we passing?</label>
                     <textarea id="passModalReason" rows="3" placeholder="Negative margin, listed for sale, too much debt…"></textarea>
-                    <label class="pass-modal-label" for="passModalWho">You are</label>
+                    <label class="pass-modal-label" for="passModalWho" id="passModalWhoLabel">You are</label>
                     <select id="passModalWho"><option value="GC">GC</option><option value="BC">BC</option><option value="GL">GL</option></select>
-                    <p class="pass-modal-note">It goes into the Camden Log's Pass table with this reason. Only GC or BC can pass.</p>
+                    <p class="pass-modal-note" id="passModalNote">It goes into the Camden Log's Pass table with this reason. Only GC or BC can pass.</p>
                     <p class="pass-modal-err" id="passModalErr"></p>
                     <div class="pass-modal-bar">
                         <button type="button" class="btn" onclick="closePassModal()">Cancel</button>
@@ -1400,31 +1403,43 @@
     <script>
         let authToken = siteAuth.get();
 
-        // One page, three views:
-        //   /nj-pipeline       Camden and Burlington together, with a County filter
-        //   /camden-track      Camden's tracked cards only
-        //   /burlington-track  Burlington's tracked cards only
+        // One page, five views:
+        //   /nj-pipeline            Camden and Burlington together, with a County filter
+        //   /philadelphia-pipeline  Philadelphia's foreclosure dockets
+        //   /camden-track, /burlington-track, /philadelphia-track  one county's tracked cards
         // Each county keeps its own data (/api/<county>) and its own Log, so every
         // action on a card (tag, note, + Log, Pass, address, docs) goes to that card's
         // county: apiFor(inst) / countyInfoFor(inst).
         const COUNTY_INFO = {
             camden: {
                 key: 'camden', label: 'Camden', hasLog: true, sheriffCounty: 'Camden',
-                trackPath: '/camden-track', logPath: '/camden-log.html'
+                trackPath: '/camden-track', logPath: '/camden-log.html', pipelinePath: '/nj-pipeline'
             },
             burlington: {
                 key: 'burlington', label: 'Burlington', hasLog: true, sheriffCounty: 'Burlington',
-                trackPath: '/burlington-track', logPath: '/burlington-log'
+                trackPath: '/burlington-track', logPath: '/burlington-log', pipelinePath: '/nj-pipeline'
+            },
+            // Cases from the Philadelphia Docket Lookup script (court Case IDs, 9 digits).
+            philadelphia: {
+                key: 'philadelphia', label: 'Philadelphia', hasLog: true, sheriffCounty: 'Philadelphia', state: 'PA',
+                openLog: true, trackPath: '/philadelphia-track', logPath: '/philadelphia-log', pipelinePath: '/philadelphia-pipeline'
             }
         };
-        const PIPELINE_PATH = '/nj-pipeline';
-        const TRACK_VIEW = /^\/(camden|burlington)-track\/?$/.test(location.pathname);
+        // Two pipeline tabs on this page: /nj-pipeline (Camden + Burlington) and
+        // /philadelphia-pipeline (Philadelphia on its own).
+        const PHILLY_VIEW = /^\/philadelphia-pipeline\/?$/.test(location.pathname);
+        const PAGE_COUNTIES = PHILLY_VIEW ? ['philadelphia'] : ['camden', 'burlington'];
+        const TRACK_VIEW = /^\/(camden|burlington|philadelphia)-track\/?$/.test(location.pathname);
         // Track views are one county; the merged pipeline is every county the password opens.
-        const TRACK_COUNTY = TRACK_VIEW ? (/^\/burlington/.test(location.pathname) ? 'burlington' : 'camden') : null;
-        let activeCounties = TRACK_VIEW ? [TRACK_COUNTY] : Object.keys(COUNTY_INFO);
+        const TRACK_COUNTY = TRACK_VIEW ? (location.pathname.match(/^\/(camden|burlington|philadelphia)/) || [])[1] : null;
+        const TRACK_MAP_VIEWS = { camden: { center: [39.86, -75.0], zoom: 10 }, burlington: { center: [39.93, -74.72], zoom: 10 }, philadelphia: { center: [40.0, -75.13], zoom: 11 } };
+        let activeCounties = TRACK_VIEW ? [TRACK_COUNTY] : PAGE_COUNTIES.slice();
+        const PIPELINE_PATH = COUNTY_INFO[TRACK_VIEW ? TRACK_COUNTY : PAGE_COUNTIES[0]].pipelinePath;
         const COUNTY = TRACK_VIEW
-            ? Object.assign({ storagePrefix: TRACK_COUNTY, mapView: TRACK_COUNTY === 'burlington' ? { center: [39.93, -74.72], zoom: 10 } : { center: [39.86, -75.0], zoom: 10 } }, COUNTY_INFO[TRACK_COUNTY])
-            : { key: '', label: 'Camden + Burlington', hasLog: true, storagePrefix: 'nj', mapView: { center: [39.88, -74.85], zoom: 9 } };
+            ? Object.assign({ storagePrefix: TRACK_COUNTY, mapView: TRACK_MAP_VIEWS[TRACK_COUNTY] }, COUNTY_INFO[TRACK_COUNTY])
+            : PHILLY_VIEW
+                ? { key: '', label: 'Philadelphia', hasLog: true, storagePrefix: 'philadelphia-pipeline', mapView: TRACK_MAP_VIEWS.philadelphia }
+                : { key: '', label: 'Camden + Burlington', hasLog: true, storagePrefix: 'nj', mapView: { center: [39.88, -74.85], zoom: 9 } };
         // Where a card's edits go. Instrument numbers can't collide across the two
         // clerks (Camden: 10 digits, year first, e.g. 2023002772; Burlington: 7 digits),
         // and caseCountyMap is filled from the loaded data; the digit count is only a
@@ -1434,7 +1449,8 @@
             const k = caseCountyMap[String(inst)];
             if (k) return k;
             if (TRACK_COUNTY) return TRACK_COUNTY;
-            return /^\d{10}$/.test(String(inst)) ? 'camden' : 'burlington';
+            if (/^\d{10}$/.test(String(inst))) return 'camden';
+            return /^\d{9}$/.test(String(inst)) ? 'philadelphia' : 'burlington';
         }
         const apiFor = inst => '/api/' + countyOfCase(inst);
         const countyInfoFor = inst => COUNTY_INFO[countyOfCase(inst)];
@@ -1459,10 +1475,23 @@
             document.getElementById('countyFilter').value = wanted;
             document.getElementById('countyFilterButton').textContent = COUNTY_INFO[wanted].label;
         })();
-        document.title = TRACK_VIEW ? document.title : 'NJ Pipeline | Blake Management';
+        document.title = TRACK_VIEW ? document.title : (PHILLY_VIEW ? 'Philadelphia Pipeline | Blake Management' : 'NJ Pipeline | Blake Management');
+        if (PHILLY_VIEW) {
+            const pt = document.querySelector('.page-title');
+            if (pt) pt.innerHTML = 'Philadelphia &mdash; Mortgage Foreclosure Pipeline';
+            document.querySelectorAll('.nav-links a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '/philadelphia-pipeline'));
+            // No lis pendens CSV here: cases arrive from the Philadelphia Docket Lookup script.
+            document.addEventListener('DOMContentLoaded', () => {
+                const up = document.getElementById('uploadSection');
+                if (!up) return;
+                up.querySelector('h3').textContent = 'Cases come from the Philadelphia Docket Lookup script';
+                up.querySelector('p').textContent = 'Load the court\'s Conciliation Conference list into the script on the Philadelphia civil docket site; each docket it reads shows up here.';
+                up.querySelectorAll('#csvUpload, label[for="csvUpload"]').forEach(el => { el.style.display = 'none'; });
+            });
+        }
         (function () {
             const setText = (sel, html) => { const el = document.querySelector(sel); if (el) el.innerHTML = html; };
-            setText('.login-subtitle', TRACK_VIEW ? COUNTY.label + ' County Pipeline' : 'NJ Pipeline');
+            setText('.login-subtitle', TRACK_VIEW ? COUNTY.label + ' County Pipeline' : (PHILLY_VIEW ? 'Philadelphia Pipeline' : 'NJ Pipeline'));
             setText('.pass-modal-note', TRACK_VIEW
                 ? 'It goes into the ' + LOG_NAME + '&rsquo;s Pass table with this reason. Only GC or BC can pass.'
                 : 'It goes into the Pass table of that county&rsquo;s Log with this reason. Only GC or BC can pass.');
@@ -1661,7 +1690,7 @@
 
         // Signed in: keep the counties this password opens, then show the page.
         function startForTabs(tabs) {
-            const candidates = TRACK_VIEW ? [TRACK_COUNTY] : Object.keys(COUNTY_INFO);
+            const candidates = TRACK_VIEW ? [TRACK_COUNTY] : PAGE_COUNTIES;
             const allowed = candidates.filter(k => (tabs || []).includes(k));
             if (!allowed.length) { showCamdenNoAccess(); return; }
             activeCounties = allowed;
@@ -2060,7 +2089,7 @@
                     if (!data) return `${name}: could not check`;
                     if (!data.exists) return many ? `${name}: no data uploaded` : `No data uploaded - please upload a ${name} County Lis Pendens CSV`;
                     const uploaded = data.uploadedAt || data.lastModified;
-                    return `${many ? name + ': ' : 'Data loaded: '}${data.caseCount} cases (CSV uploaded ${getTimeAgo(new Date(uploaded))})`;
+                    return `${many ? name + ': ' : 'Data loaded: '}${data.caseCount} cases (${PHILLY_VIEW ? 'last docket received' : 'CSV uploaded'} ${getTimeAgo(new Date(uploaded))})`;
                 });
                 el.textContent = parts.join(' · ');
                 renderCourtCheckedStatus(results);
@@ -2165,7 +2194,7 @@
         // NJ Pipeline hears both Track tabs and each Track tab hears only its county.
         const caseEditChannels = {};
         if (typeof BroadcastChannel === 'function') {
-            for (const k of (TRACK_VIEW ? [TRACK_COUNTY] : Object.keys(COUNTY_INFO))) {
+            for (const k of (TRACK_VIEW ? [TRACK_COUNTY] : PAGE_COUNTIES)) {
                 caseEditChannels[k] = new BroadcastChannel(k + '-case-edits');
             }
         }
@@ -3017,7 +3046,7 @@
                     sheriffOutcomes,
                     allCases,
                     emptyMessage: TRACK_VIEW
-                        ? (allCases.length ? 'No tracked cards match these filters.' : `No tracked cards yet. Mark a ${COUNTY.label} card TRACK on the NJ Pipeline and it shows up here.`)
+                        ? (allCases.length ? 'No tracked cards match these filters.' : `No tracked cards yet. Mark a ${COUNTY.label} card TRACK on the ${COUNTY.key === 'philadelphia' ? 'Philadelphia' : 'NJ'} Pipeline and it shows up here.`)
                         : (countyPick && !allCases.length
                             ? `No ${COUNTY_INFO[countyPick].label} cases yet. Upload a ${COUNTY_INFO[countyPick].label} CSV to get started.`
                             : 'No cases found. Upload a CSV to get started.')
@@ -3160,6 +3189,8 @@
             const keys = c.propertyAddress ? getStreetTownMatchKeys(c.propertyAddress, c.town).map(k => county + '|' + k) : [];
             const docket = sheriffDocketKey(c.courtDocketNumber);
             if (docket) keys.push(county + '|' + docket);
+            // Philadelphia: the Sheriff's lists carry the OPA number the card has.
+            if (c.opa && c.opa.parcel) keys.unshift(county + '|PARCEL|' + c.opa.parcel);
             return keys;
         }
 
@@ -3250,7 +3281,7 @@
                 ${(o.notes || []).map(n => `<p class="sp-note sp-why">${escHtml(n)}</p>`).join('')}
                 <div class="sp-facts">
                     ${eventFacts}
-                    ${fact('CivilView status', [o.status, o.statusDate].filter(Boolean).join(' · '))}
+                    ${fact(r.county === 'philadelphia' ? 'Last status' : 'CivilView status', [o.status, o.statusDate].filter(Boolean).join(' · '))}
                     ${o.vacate ? fact('Docket', [o.vacate.date, o.vacate.text].filter(Boolean).join(' · ')) : ''}
                     ${fact('Sheriff #', r.sheriffNumber)}
                     ${fact('Court case', r.courtCase)}
@@ -3261,9 +3292,10 @@
                 </div>
                 <h4>Status history</h4>
                 ${rows ? `<div class="sp-table-wrap"><table class="sp-table"><thead><tr><th>Date</th><th>Status</th><th>Amount</th><th>Name</th></tr></thead><tbody>${rows}</tbody></table></div>
-                <p class="sp-note">Adjournment and Scheduled dates are sale dates that were booked, so they can sort below a settlement, sale or cancellation that came first. The highlighted row is the one this tag is based on.</p>`
+                ${r.county === 'philadelphia' ? '' : '<p class="sp-note">Adjournment and Scheduled dates are sale dates that were booked, so they can sort below a settlement, sale or cancellation that came first. The highlighted row is the one this tag is based on.</p>'}`
                 : '<p class="sp-note">No history saved yet.</p>'}
-                ${checked ? `<p class="sp-note">From CivilView, last checked ${escHtml(checked)}.</p>` : ''}`;
+                ${checked ? `<p class="sp-note">From CivilView, last checked ${escHtml(checked)}.</p>` : ''}
+                ${r.county === 'philadelphia' && r.detailUrl ? `<p class="sp-note"><a href="${escHtml(r.detailUrl)}" target="_blank" rel="noopener">Open the Sheriff's list ↗</a></p>` : ''}`;
             const panel = document.getElementById('sheriffPanel');
             panel.hidden = false;
             panel.querySelector('.sp-close').focus();
@@ -3310,6 +3342,7 @@
             for (const c of ctx.allCases) {
                 if (!openSaleFor(c)) continue;
                 const k = c._county || countyOfCase(c.instrumentNumber);
+                if (k === 'philadelphia') continue; // no NJ-style estimate for Philadelphia
                 (byCounty[k] = byCounty[k] || []).push(String(c.instrumentNumber));
             }
             let pending = 0;
@@ -3350,9 +3383,14 @@
 
         // ---- On Sheriff Sale (still on the open list): same side panel, from the listing ----
         const openSaleRecords = new Map(); // county|sheriff # -> listing
+        // Philadelphia: "On Sheriff Sale · Postponed" (or "On Tax Sale") with the date.
+        function openSaleLabel(sale) {
+            if (sale.county !== 'philadelphia') return 'On Sheriff Sale';
+            return (sale.saleKind === 'tax' ? 'On Tax Sale' : 'On Sheriff Sale') + (sale.status ? ' · ' + sale.status : '');
+        }
         function openSaleBadge(sale, inst) {
-            const title = ['Sheriff sale scheduled' + (sale.salesDate ? ' for ' + sale.salesDate : ''), sale.status, sale.sheriffNumber && 'Sheriff # ' + sale.sheriffNumber].filter(Boolean).join(' · ');
-            const inner = `<span class="sheriff-dot"></span>On Sheriff Sale${sale.salesDate ? `<span class="sheriff-flag-date">${escHtml(sale.salesDate)}</span>` : ''}`;
+            const title = ['Sheriff sale scheduled' + (sale.salesDate ? ' for ' + sale.salesDate : ''), sale.saleType, sale.status, sale.sheriffNumber && 'Sheriff # ' + sale.sheriffNumber].filter(Boolean).join(' · ');
+            const inner = `<span class="sheriff-dot"></span>${escHtml(openSaleLabel(sale))}${sale.salesDate ? `<span class="sheriff-flag-date">${escHtml(sale.salesDate)}</span>` : ''}`;
             if (!sale.sheriffNumber) return `<span class="sheriff-flag" title="${escHtml(title)}">${inner}</span>`;
             return `<button type="button" class="sheriff-flag" title="${escHtml(title)} · click for the details"
                 data-sale="${escHtml(sale.county + '|' + sale.sheriffNumber)}" data-inst="${escHtml(String(inst || ''))}" onclick="event.stopPropagation(); openOpenSalePanel(this.dataset.sale, this.dataset.inst)">${inner}</button>`;
@@ -3370,10 +3408,18 @@
             body.setAttribute('data-county', r.county);   // CivilView link opens the right county
             body.innerHTML = `
                 <div class="sp-head">
-                    <span class="sheriff-flag"><span class="sheriff-dot"></span>On Sheriff Sale${r.salesDate ? `<span class="sheriff-flag-date">${escHtml(r.salesDate)}</span>` : ''}</span>
+                    <span class="sheriff-flag"><span class="sheriff-dot"></span>${escHtml(openSaleLabel(r))}${r.salesDate ? `<span class="sheriff-flag-date">${escHtml(r.salesDate)}</span>` : ''}</span>
                     <h3 id="sheriffPanelTitle">${escHtml(r.address || 'Sheriff sale')}</h3>
                 </div>
-                <p class="sp-advice">On the open sheriff sale list. If the lender buys it back at the sale it turns into Plaintiff Owned.</p>
+                ${r.county === 'philadelphia'
+                    ? `<p class="sp-advice">On the Philadelphia Sheriff's ${r.saleKind === 'tax' ? 'tax delinquent' : 'mortgage foreclosure'} sale list. The auction runs on Bid4Assets: 10% buyer's premium, 10% due the next business day, the rest within 15 days.</p>
+                       <div class="sp-facts">
+                         ${fact('Sale type', r.saleType)}
+                         ${fact('Book / Writ', r.bookWrit)}
+                         ${fact('Owner (city record)', r.owner)}
+                         ${fact('Market value', money(r.marketValue))}
+                       </div>`
+                    : '<p class="sp-advice">On the open sheriff sale list. If the lender buys it back at the sale it turns into Plaintiff Owned.</p>'}
                 <div class="sp-facts">
                     ${fact('Sale date', r.salesDate)}
                     ${fact('Status', r.status)}
@@ -3393,7 +3439,9 @@
                 <h4>Status history</h4>
                 ${rows ? `<div class="sp-table-wrap"><table class="sp-table"><thead><tr><th>Date</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`
                   : '<p class="sp-note">No history on the listing yet.</p>'}
-                ${r.detailUrl ? `<p class="sp-note"><a href="${escHtml(r.detailUrl)}" target="_blank" rel="noopener">Open on CivilView ↗</a></p>` : ''}`;
+                ${r.county === 'philadelphia'
+                    ? `<p class="sp-note">Statuses are read once a day from the Sheriff's list; this history starts the first day it was read. <a href="${escHtml(r.detailUrl || 'https://phillysheriff.com/property-listing/')}" target="_blank" rel="noopener">Open the Sheriff's list ↗</a> · <a href="https://phillysheriff.com/property-listing/" target="_blank" rel="noopener">Auction rules ↗</a></p>`
+                    : (r.detailUrl ? `<p class="sp-note"><a href="${escHtml(r.detailUrl)}" target="_blank" rel="noopener">Open on CivilView ↗</a></p>` : '')}`;
             const panel = document.getElementById('sheriffPanel');
             panel.hidden = false;
             panel.querySelector('.sp-close').focus();
@@ -3424,12 +3472,19 @@
                             // The whole listing, so the card's On Sheriff Sale tag can open it in the side panel.
                             const sale = {
                                 county: k, salesDate: p.salesDate || '', status: p.status || '', sheriffNumber: p.sheriffNumber || '',
-                                courtCase: p.courtCase || '', plaintiff: p.plaintiff || '', defendant: p.defendant || '',
+                                courtCase: p.courtCase || '', plaintiff: p.plaintiff || '', defendant: k === 'philadelphia' ? '' : (p.defendant || ''),
                                 address: [p.address, p.city || p.township].filter(Boolean).join(', '), zipCode: p.zipCode || '',
                                 upset: p.debtAmount || null, attorney: p.attorney || '', attorneyPhone: p.attorneyPhone || '',
                                 parcelNumber: p.parcelNumber || '', description: p.description || '',
-                                statusHistory: p.statusHistory || [], detailUrl: p.detailUrl || ''
+                                statusHistory: p.statusHistory || [], detailUrl: p.detailUrl || '',
+                                saleKind: p.saleKind || '', saleType: p.saleType || '', bookWrit: p.bookWrit || '',
+                                owner: p.owner || '', marketValue: p.marketValue || null
                             };
+                            // Philadelphia: by OPA number first. A house on both lists keeps the mortgage sale.
+                            if (p.parcelNumber && k === 'philadelphia') {
+                                const pk = k + '|PARCEL|' + p.parcelNumber, had = set.get(pk);
+                                if (!had || (had.saleKind === 'tax' && sale.saleKind !== 'tax')) set.set(pk, sale);
+                            }
                             if (sale.sheriffNumber) openSaleRecords.set(k + '|' + sale.sheriffNumber, sale);
                             for (const key of getStreetTownMatchKeys(p.address, p.city || p.township)) set.set(k + '|' + key, sale);
                             const docket = sheriffDocketKey(p.courtCase);
@@ -3762,6 +3817,40 @@
             }, 1500);
         }
 
+        // ---- Philadelphia cards (state PA): docket stage, debt vs. the city's market value ----
+        function phillyValueRowHtml(c) {
+            const p = c.phl || {};
+            const o = c.opa || {};
+            const debt = p.judgmentAmount || p.complaintAmount || null;
+            const mv = o.marketValue || null;
+            const equity = mv && debt ? mv - debt : null;
+            const items = [];
+            if (mv) items.push(`<div class="value-item" title="The city's 2026 market value (OPA)"><div class="value-amount">${money0(mv)}</div><div class="value-label">Market Value</div></div>`);
+            if (debt) items.push(`<div class="value-item" title="${p.judgmentAmount ? 'Judgment amount' : 'Amount claimed in the complaint'}"><div class="value-amount">${money0(debt)}</div><div class="value-label">${p.judgmentAmount ? 'Judgment' : 'Debt'}</div></div>`);
+            if (equity != null) items.push(`<div class="value-item" title="Market value minus the debt. Taxes, other liens and costs not included."><div class="value-amount" style="color:${equity >= 0 ? 'var(--success)' : 'var(--danger)'}">${equity < 0 ? '−' : ''}${money0(Math.abs(equity))}</div><div class="value-label">Equity est.</div></div>`);
+            const size = [o.beds ? o.beds + ' bd' : '', o.baths ? o.baths + ' ba' : '', o.livableArea ? Number(o.livableArea).toLocaleString() + ' sf' : ''].filter(Boolean).join(' · ');
+            if (size) items.push(`<div class="value-item"><div class="value-amount" style="font-size:0.85rem;">${size}</div><div class="value-label">Size</div></div>`);
+            return items.length ? `<div class="value-row">${items.join('')}</div>` : '';
+        }
+        function phillyStageHtml(c) {
+            const p = c.phl || {};
+            if (!p.stage) return '';
+            const chips = [];
+            if (p.deceasedOwner) chips.push(['Deceased owner / heirs', 'var(--danger)']);
+            if (!p.ownerOccupied) chips.push(['Not owner-occupied', 'var(--ink-2)']);
+            if (p.reverseMortgage) chips.push(['Reverse mortgage', 'var(--ink-2)']);
+            (p.signals || []).forEach(sig => chips.push([sig, /not found|bankruptcy|lawyer|contested/i.test(sig) ? 'var(--warning)' : 'var(--ink-2)']));
+            const next = p.nextEventDate ? `${escHtml(p.nextEvent ? p.nextEvent.toLowerCase() : 'hearing')} ${escHtml(String(p.nextEventDate).replace(/\s+\d{1,2}:\d{2}.*$/, ''))}` : '';
+            const warn = c.opa && c.ownerMatchesDefendant === false
+                ? `<div style="margin-top:6px;font-size:0.75rem;color:var(--warning);font-weight:600;" title="The docket address may be a defendant's mailing address rather than the mortgaged property.">⚠ City owner of record is ${escHtml(c.opa.owner)}, not a defendant. Check the address.</div>`
+                : (!c.propertyAddress && c.docketAddress ? `<div style="margin-top:6px;font-size:0.75rem;color:var(--warning);">Docket address is outside Philadelphia (${escHtml(c.docketAddress)}); enter the property address.</div>` : '');
+            return `<div class="philly-stage" style="margin:8px 0 4px;padding:8px 10px;background:var(--surface-2, #f5f5f4);border-radius:6px;font-size:0.78rem;">
+                <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><b>Stage ${p.stageNumber || '–'}: ${escHtml(p.stage)}</b>${next ? `<span style="color:var(--ink-2);">Next: ${next}</span>` : ''}</div>
+                ${chips.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">${chips.map(([t, col]) => `<span style="border:1px solid ${col};color:${col};border-radius:10px;padding:1px 7px;font-size:0.7rem;">${escHtml(t)}</span>`).join('')}</div>` : ''}
+                ${warn}
+            </div>`;
+        }
+
         // onSheriffSale: the matched open sale ({ salesDate, status, sheriffNumber }) or null.
         function createCard(c, repeatCount = 1, onSheriffSale = null, sheriffOutcome = null) {
             const address = c.propertyAddress || 'Address pending';
@@ -3777,13 +3866,15 @@
             // both want the USPS spelling even when it is only a respelling of
             // the township, so this one takes uspsTown whenever there is one.
             const geoTown = c.uspsTown || town;
-            const wippUrl = getWippUrl(c);
+            const isPA = c.state === 'PA';
+            const ST = isPA ? 'PA' : 'NJ';
+            const wippUrl = isPA ? '' : getWippUrl(c);
             const hasAddr = !!c.propertyAddress;
 
             // Copy exactly what the card shows, so what you paste is what you
             // were looking at. Held in a data attribute rather than inlined
             // into the handler, which keeps quotes in an address harmless.
-            const copyText = hasAddr ? `${address}, ${displayTown}, NJ` : '';
+            const copyText = hasAddr ? `${address}, ${displayTown}, ${ST}${isPA && c.uspsZip ? ' ' + c.uspsZip : ''}` : '';
             const copyAttrs = hasAddr
                 ? ` data-copy="${copyText.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" title="Click to copy: ${copyText.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}" onclick="copyAddressFromCard(this)"`
                 : '';
@@ -3794,7 +3885,7 @@
             // Street View, Maps and Zillow all geocode the USPS place far
             // better than the township ("Blackwood, NJ" beats "Gloucester
             // Twp, NJ").
-            const fullAddress = hasAddr ? `${address}, ${geoTown}, NJ` : '';
+            const fullAddress = hasAddr ? `${address}, ${geoTown}, ${ST}${isPA && c.uspsZip ? ' ' + c.uspsZip : ''}` : '';
             const encodedAddress = encodeURIComponent(fullAddress);
             // Zillow doesn't match the clerk's "MAPLE SHADE TWP" and falls back to a
             // general search, so drop the Twp / Township / Boro / Borough. The "_rb/"
@@ -3805,7 +3896,7 @@
             // Gloucester Twp house is "MAGNOLIA, NJ 08049", and "GLOUCESTER" alone
             // would be read as Gloucester City.
             const zillowTown = c.uspsTown || String(town).replace(/\s+(TWP|TOWNSHIP|BORO|BOROUGH)\.?$/i, '');
-            const zillowQuery = `${address}, ${zillowTown}, NJ${c.uspsZip ? ' ' + c.uspsZip : ''}`;
+            const zillowQuery = `${address}, ${zillowTown}, ${ST}${c.uspsZip ? ' ' + c.uspsZip : ''}`;
             const zillowUrl = hasAddr ? `https://www.zillow.com/homes/${encodeURIComponent(zillowQuery)}_rb/` : '';
             const canLoadStreetView = hasAddr && authToken;
 
@@ -3894,7 +3985,10 @@
             // Values row. On Sheriff Sale cards: estimated value, upset and the gap
             // instead of assessed / improvement / last sale.
             let valueRow = '';
-            if (onSheriffSale) {
+            if (isPA) {
+                // Philadelphia lists give no upset price: keep market value, debt and equity.
+                valueRow = phillyValueRowHtml(c);
+            } else if (onSheriffSale) {
                 valueRow = saleValueRowHtml(c, onSheriffSale);
             } else if (c.assessedValue || c.lastSalePrice) {
                 valueRow = `<div class="value-row">
@@ -3934,7 +4028,10 @@
                                 ${isRepeatAddress ? `<span class="repeat-flag" title="This address appears in ${repeatCount} cases"><span class="repeat-dot"></span>Repeat x${repeatCount}</span>` : ''}
                             </div>
                         </div>
-                        <div class="property-location"${townTitle}>${displayTown}, NJ - Block ${c.block}, Lot ${c.lot}${c.buildingDesc ? ' - ' + c.buildingDesc : ''}</div>
+                        <div class="property-location"${townTitle}>${isPA
+                            ? `Philadelphia, PA${c.uspsZip ? ' ' + c.uspsZip : ''}${c.buildingDesc ? ' - ' + c.buildingDesc : ''}${c.opa && c.opa.parcel ? ` - <a href="https://property.phila.gov/?p=${c.opa.parcel}" target="_blank" rel="noopener" title="City property record (owner, assessments, sales)">OPA ${c.opa.parcel}</a>` : ''}`
+                            : `${displayTown}, NJ - Block ${c.block}, Lot ${c.lot}${c.buildingDesc ? ' - ' + c.buildingDesc : ''}`}</div>
+                        ${isPA ? phillyStageHtml(c) : ''}
 
                         ${valueRow}
 
@@ -3952,7 +4049,7 @@
                                 <div class="detail-value">${truncate(c.primaryPlaintiff, 30) || 'N/A'}</div>
                             </div>
                             <div class="detail-item">
-                                <div class="detail-label">Instrument #</div>
+                                <div class="detail-label">${isPA ? 'Case ID' : 'Instrument #'}</div>
                                 <div class="detail-value">${c.instrumentNumber || 'N/A'}</div>
                             </div>
                             ${c.yearConstructed ? `<div class="detail-item"><div class="detail-label">Year Built</div><div class="detail-value">${c.yearConstructed}</div></div>` : ''}
@@ -4374,6 +4471,8 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             if (hit) { nav.open('log', { open: hit.id }, COUNTY_INFO[county].logPath + '?open=' + encodeURIComponent(hit.id)); return; }
             let who = null;
             try { who = JSON.parse(localStorage.getItem('camdenLogIdentity') || 'null'); } catch (e) {}
+            // The Philadelphia Log has no team list: anyone can add, as ADMIN.
+            if (COUNTY_INFO[county].openLog) who = { user: 'ADMIN' };
             const viaLogPage = () => nav.open('log', { case: inst, address: btn.dataset.addr || '' }, COUNTY_INFO[county].logPath + '?case=' + encodeURIComponent(inst) + '&address=' + encodeURIComponent(btn.dataset.addr || ''));
             // Not picked a name on the log page yet: let the log page ask, then add it.
             if (!who || !who.user) { viaLogPage(); return; }
@@ -4608,13 +4707,19 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
             if (!c || !c.propertyAddress) { alert('This case has no property address yet, so it can’t go in the ' + logNameFor(instrumentNumber) + '. Resolve the address first.'); return; }
             passModalCase = instrumentNumber;
             const btn = document.querySelector(`.log-btn[data-log-for="${instrumentNumber}"]`);
-            const address = (btn && btn.dataset.addr) || `${c.propertyAddress}, ${c.town || ''}, NJ`;
+            const address = (btn && btn.dataset.addr) || `${c.propertyAddress}, ${c.town || ''}, ${c.state || 'NJ'}`;
             document.getElementById('passModalAddr').textContent = address + (hit ? ' (already in the ' + logNameFor(instrumentNumber) + ')' : '');
             document.getElementById('passModalAddr').dataset.addr = address;
             document.getElementById('passModalReason').value = '';
             document.getElementById('passModalErr').textContent = '';
             const me = getLogUser();
             if (me) document.getElementById('passModalWho').value = me.user;
+            const open = !!COUNTY_INFO[countyOfCase(instrumentNumber)].openLog;
+            document.getElementById('passModalWho').style.display = open ? 'none' : '';
+            document.getElementById('passModalWhoLabel').style.display = open ? 'none' : '';
+            document.getElementById('passModalNote').textContent = open
+                ? 'It goes into the ' + logNameFor(instrumentNumber) + "'s Pass table with this reason."
+                : 'It goes into the ' + logNameFor(instrumentNumber) + "'s Pass table with this reason. Only GC or BC can pass.";
             document.getElementById('passModal').hidden = false;
             setTimeout(() => document.getElementById('passModalReason').focus(), 30);
         }
@@ -4625,10 +4730,11 @@ async function manualAddress(instrumentNumber, currentAddress = '') {
         async function confirmPassModal() {
             const inst = passModalCase;
             if (!inst) return;
-            const who = document.getElementById('passModalWho').value;
+            const openLog = !!COUNTY_INFO[countyOfCase(inst)].openLog;
+            const who = openLog ? 'ADMIN' : document.getElementById('passModalWho').value;
             const err = document.getElementById('passModalErr');
             const go = document.getElementById('passModalGo');
-            try { localStorage.setItem('camdenLogIdentity', JSON.stringify({ user: who })); } catch (e) {}
+            if (!openLog) { try { localStorage.setItem('camdenLogIdentity', JSON.stringify({ user: who })); } catch (e) {} }
             go.disabled = true;
             try {
                 const r = await fetch(apiFor(inst) + '/log/from-case', {
