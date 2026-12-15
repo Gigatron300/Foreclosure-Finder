@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philadelphia Docket Lookup
 // @namespace    http://tampermonkey.net/
-// @version      1.9
+// @version      1.10
 // @description  Looks up each case from a "Civil Court Listings Results" CSV on the Philadelphia civil docket site and exports address, debt and status as a CSV
 // @match        https://fjdefile.phila.gov/efsfjd/*
 // @grant        GM_setValue
@@ -113,6 +113,13 @@
     };
     out.caseId = pick('Case ID');
     if (!/^\d{9}$/.test(out.caseId)) {
+      // "Report Cancelled. The case does not exist or is unavailable." (sealed,
+      // impounded or a bad number): a normal answer, not the site refusing searches.
+      if (/report cancell?ed|does not exist or is unavailable/i.test(body)) {
+        out.unavailable = true;
+        out.message = 'The case does not exist or is unavailable';
+        return out;
+      }
       out.message = clean(body).slice(0, 300);
       return out;
     }
@@ -588,12 +595,16 @@
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
       await wait(rand(150, 400));
+      // Remember what was asked, so an answer page at an unexpected address is still read.
+      s.pending = cur.caseId;
+      setState(s);
       submit.click();
       return;
     }
 
-    if (page === 'DOCKET_RESULT') {
+    if (page === 'DOCKET_RESULT' || (page === 'OTHER' && s.pending)) {
       const cur = s.queue[s.index];
+      s.pending = null;
       const docket = Core.parseDocketPage(document);
       const results = getResults();
       if (docket.found && docket.caseId === cur.caseId) {
@@ -601,8 +612,8 @@
         s.found++; s.fails = 0;
       } else {
         const msg = docket.message || 'No docket on the page';
-        const notFound = /no (case|record|data)|not found|invalid case/i.test(msg);
-        results[cur.caseId] = { caseId: cur.caseId, hearing: cur.hearing, caseType: cur.caseType, plaintiff: cur.caption, error: notFound ? 'Not found' : msg.slice(0, 200), at: Date.now() };
+        const notFound = docket.unavailable || /no (case|record|data)|not found|invalid case|does not exist|unavailable/i.test(msg);
+        results[cur.caseId] = { caseId: cur.caseId, hearing: cur.hearing, caseType: cur.caseType, plaintiff: cur.caption, error: docket.unavailable ? 'Unavailable (sealed or not found)' : notFound ? 'Not found' : msg.slice(0, 200), at: Date.now() };
         if (notFound) { s.missed++; s.fails = 0; }
         else { s.errors++; s.fails = (s.fails || 0) + 1; }
       }
