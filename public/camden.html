@@ -1497,6 +1497,25 @@
                 refreshMortgageStatus();
                 setInterval(refreshMortgageStatus, 30000);
             });
+            // Filters that never apply in Philadelphia: NJ-only stages and statuses, no units
+            // data, and one town. The equity sorts are Philadelphia's.
+            document.addEventListener('DOMContentLoaded', () => {
+                const drop = (box, values) => values.forEach(v => {
+                    const input = document.querySelector('#' + box + ' input[value="' + v + '"]');
+                    if (input) input.closest('label').remove();
+                });
+                drop('typeFilterOptions', ['GOVERNMENT']);
+                drop('dealStageFilterOptions', ['HIGH_URGENCY_LIVE', 'LATE_TAX_LIENS', 'SALE_RUN']);
+                drop('courtStatusFilterOptions', ['NOT_CHECKED', 'RECHECK', 'REINSTATED']);
+                ['unitsFilterButton', 'townFilterButton'].forEach(id => {
+                    const group = document.getElementById(id)?.closest('.filter-dropdown-group');
+                    if (group) group.style.display = 'none';
+                });
+                const sorts = document.querySelector('#sortByDropdown .filter-dropdown-options');
+                if (sorts) sorts.insertAdjacentHTML('beforeend',
+                    '<label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="equityDesc" onchange="setSingleFilterValue(\'sortBy\', \'Equity Est. (High to Low)\', true)"> <span>Equity Est. (High to Low)</span></label>' +
+                    '<label class="filter-dropdown-option"><input type="radio" name="sortByOption" value="equityAsc" onchange="setSingleFilterValue(\'sortBy\', \'Equity Est. (Low to High)\', true)"> <span>Equity Est. (Low to High)</span></label>');
+            });
         }
 
         // Philadelphia mortgage lookup progress (server: scrapers/philly-mortgages.js).
@@ -2794,6 +2813,13 @@
             if (y == null) return -1;
             return (x - y) * dir;
         }
+        function byEquity(a, b, dir) {
+            const x = phillyEquity(a).equity, y = phillyEquity(b).equity;
+            if (x == null && y == null) return 0;
+            if (x == null) return 1;
+            if (y == null) return -1;
+            return dir * (x - y);
+        }
         function sortCases(cases, sortBy) {
             const sorters = {
                 sellerScoreDesc: (a, b) => (b.sellerScore || 0) - (a.sellerScore || 0),
@@ -2801,6 +2827,9 @@
                 daysSinceFilingAsc: (a, b) => (a.daysSinceFiling || 0) - (b.daysSinceFiling || 0),
                 daysSinceFilingDesc: (a, b) => (b.daysSinceFiling || 0) - (a.daysSinceFiling || 0),
                 assessedValue: (a, b) => (b.assessedValue || 0) - (a.assessedValue || 0),
+                // Philadelphia: by Equity est.; cards without one go last either way.
+                equityDesc: (a, b) => byEquity(a, b, -1),
+                equityAsc: (a, b) => byEquity(a, b, 1),
                 // On Sheriff Sale cards by estimated value minus upset; cards without one go last.
                 estSpreadAsc: (a, b) => bySpread(a, b, 1),
                 estSpreadDesc: (a, b) => bySpread(a, b, -1),
@@ -3850,6 +3879,18 @@
         }
 
         // ---- Philadelphia cards (state PA): docket stage, debt vs. the city's market value ----
+        // Equity est. on a Philadelphia card: market value minus the debt, and minus the
+        // other open mortgages once their amounts are read. Null without both figures.
+        function phillyEquity(c) {
+            const p = c.phl || {};
+            const debt = p.judgmentAmount || p.complaintAmount || null;
+            const mv = (c.opa || {}).marketValue || null;
+            const m = p.mortgages;
+            const others = m ? m.otherOpenTotal || 0 : 0;
+            const equity = m && m.equity != null && !p.judgmentAmount ? m.equity : (mv && debt ? mv - debt - others : null);
+            const partial = !!(m && (m.equityPartial || (!m.foreclosingFound && m.openCount > 0 && debt)));
+            return { equity, partial };
+        }
         function phillyValueRowHtml(c) {
             const p = c.phl || {};
             const o = c.opa || {};
@@ -3858,8 +3899,7 @@
             const m = p.mortgages;
             const others = m ? m.otherOpenTotal || 0 : 0;
             // The other open mortgages count against equity once their amounts are read.
-            const equity = m && m.equity != null && !p.judgmentAmount ? m.equity : (mv && debt ? mv - debt - others : null);
-            const partial = m && (m.equityPartial || (!m.foreclosingFound && m.openCount > 0 && debt));
+            const { equity, partial } = phillyEquity(c);
             const items = [];
             if (mv) items.push(`<div class="value-item" title="The city's 2026 market value (OPA)"><div class="value-amount">${money0(mv)}</div><div class="value-label">Market Value</div></div>`);
             if (debt) items.push(`<div class="value-item" title="${p.judgmentAmount ? 'Judgment amount' : 'Amount claimed in the complaint'}"><div class="value-amount">${money0(debt)}</div><div class="value-label">${p.judgmentAmount ? 'Judgment' : 'Debt'}</div></div>`);
