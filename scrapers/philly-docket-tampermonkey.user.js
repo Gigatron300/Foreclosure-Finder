@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philadelphia Docket Lookup
 // @namespace    http://tampermonkey.net/
-// @version      1.12
+// @version      1.15
 // @description  Looks up each case from a "Civil Court Listings Results" CSV on the Philadelphia civil docket site and exports address, debt and status as a CSV
 // @match        https://fjdefile.phila.gov/efsfjd/*
 // @grant        GM_setValue
@@ -377,9 +377,8 @@
 
   const KEY = 'pdl_state_v1';
   const RESULTS_KEY = 'pdl_results_v1';
-  const MAX_FAILS_IN_A_ROW = 3;
+  const MAX_FAILS_IN_A_ROW = 2;
   const MAX_TRIES_PER_CASE = 2;
-  const MAX_BLANKS_IN_A_ROW = 5;     // consecutive blank cases before cookie cleanup
 
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
   // The default pace went 6-12 s (v1.6) -> 2-4 s (v1.7) -> 0.5-1.5 s (v1.9, like the NJ script);
@@ -456,22 +455,43 @@
   }
   const btn = (id, label, bg) => `<button id="${id}" style="padding:7px 10px;margin:3px 4px 3px 0;border:none;border-radius:6px;cursor:pointer;background:${bg};color:#fff;font-weight:600">${label}</button>`;
 
+  function retryCases(results) {
+    return Object.values(results)
+      .filter(r => r.error && !['Not found', 'Unavailable (sealed or not found)'].includes(r.error))
+      .map(({ caseId, hearing, caseType, plaintiff }) => ({ caseId, hearing, caseType, caption: plaintiff }));
+  }
+
+  function recheckErrors() {
+    const previous = getState();
+    if (previous?.running) return;
+    const queue = retryCases(getResults());
+    if (!queue.length) return render('No saved lookup errors to re-check.');
+    const paused = previous && previous.index < previous.queue.length;
+    const suspended = paused ? (previous.retry ? previous.suspended : previous) : null;
+    setState({ running: true, retry: true, runId: Date.now(), suspended, queue, index: 0,
+      found: 0, missed: 0, errors: 0, fails: 0, ...readPace() });
+    render('Re-checking ' + queue.length + ' saved lookup errors...');
+    goToForm();
+  }
+
   function render(msg, tone) {
     const st = getState();
     const results = getResults();
     const doneCount = Object.keys(results).length;
     const el = panel();
     const color = { error: '#f87171', ok: '#4ade80', warn: '#fbbf24' }[tone] || '#93c5fd';
-    let body = `<div style="font-weight:700;color:#38bdf8;font-size:15px;margin-bottom:6px">Philadelphia Docket Lookup</div>`;
+    let body = `<div style="font-weight:700;color:#38bdf8;font-size:15px;margin-bottom:6px">Philadelphia Docket Lookup v1.15</div>`;
     if (st && st.running) {
       const pct = st.queue.length ? Math.round(st.index / st.queue.length * 100) : 0;
       const cur = st.queue[st.index];
       body += `<div style="height:6px;background:#1e293b;border-radius:3px;overflow:hidden;margin:6px 0"><div style="height:100%;width:${pct}%;background:#38bdf8"></div></div>
         <div>Case ${Math.min(st.index + 1, st.queue.length)} of ${st.queue.length}${cur ? ' · <b>' + esc(cur.caseId) + '</b>' : ''}</div>
         <div style="color:#94a3b8">Found ${st.found} · Not found ${st.missed} · Errors ${st.errors}</div>
+        <div>Consecutive errors ${st.fails || 0}/${MAX_FAILS_IN_A_ROW} | Confirmed cleanups ${st.cleanups || 0}</div>
         ${btn('pdl-pause', 'Pause', '#b45309')}`;
     } else {
       const paused = st && st.queue && st.index < st.queue.length;
+      const retryCount = retryCases(results).length;
       const unsent = Object.values(results).filter(r => !r.error && !r.sentAt).length;
       body += `<div style="color:#94a3b8;margin-bottom:6px">${doneCount} case(s) looked up so far${unsent ? ' · <span style="color:#fbbf24">' + unsent + ' not on the site yet</span>' : ''}.</div>
         <label style="display:block;margin:4px 0">Court Listings CSV <input id="pdl-file" type="file" accept=".csv" style="width:100%;margin-top:3px"></label>
@@ -479,6 +499,7 @@
         <label style="display:block;margin:4px 0"><input id="pdl-skip-closed" type="checkbox" ${GM_getValue('pdl_skip_closed', true) ? 'checked' : ''}> Skip closed cases</label>
         <label style="display:block;margin:4px 0">Seconds between cases <input id="pdl-min" type="number" step="0.5" min="0.5" value="${esc(GM_getValue('pdl_min', 0.5))}" style="width:45px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"> to <input id="pdl-max" type="number" step="0.5" min="0.5" value="${esc(GM_getValue('pdl_max', 1.5))}" style="width:45px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"></label>
         <div style="margin-top:6px">${btn('pdl-start', 'Start', '#2563eb')}${btn('pdl-test', 'Test (3)', '#475569')}${paused ? btn('pdl-resume', 'Resume (' + (st.queue.length - st.index) + ' left)', '#0f766e') : ''}</div>
+        <div>${btn('pdl-retry', 'Re-check Errors (' + retryCount + ')', '#b45309')}</div>
         <div>${btn('pdl-send', 'Send to site', '#7c3aed')}${btn('pdl-export', 'Export CSV', '#16a34a')}${btn('pdl-clear', 'Clear results', '#7f1d1d')}</div>
         <details style="margin-top:6px;color:#94a3b8"><summary style="cursor:pointer">Site settings</summary>
           <label style="display:block;margin:4px 0">Site <input id="pdl-server" value="${esc(serverUrl())}" style="width:100%;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"></label>
@@ -495,6 +516,7 @@
     on('pdl-test', () => startFromFile(true));
     // Resume picks up whatever pace is in the boxes now.
     on('pdl-resume', () => { const s = getState(); Object.assign(s, readPace()); s.running = true; s.fails = 0; setState(s); render(`Resuming at ${s.minS}-${s.maxS}s between cases...`); goToForm(); });
+    on('pdl-retry', recheckErrors);
     on('pdl-export', exportCsv);
     on('pdl-send', async () => {
       render('Sending to the site...');
@@ -521,7 +543,7 @@
   }
 
   // Half a second at least between cases, about the NJ script's pace. If the court's
-  // reCAPTCHA starts failing lookups, raise these; the run stops after 3 failures in a row.
+  // reCAPTCHA starts failing lookups, raise these; cleanup starts after two consecutive errors.
   function readPace() {
     const minS = Math.max(0.5, parseFloat(document.getElementById('pdl-min').value) || 0.5);
     const maxS = Math.max(minS, parseFloat(document.getElementById('pdl-max').value) || 1.5);
@@ -572,15 +594,15 @@
   function finish() {
     const s = getState();
     s.running = false;
-    setState(s);
-    render(`Done. Found ${s.found}, not found ${s.missed}, errors ${s.errors}. Click Export CSV.`, 'ok');
+    setState(s.suspended || s);
+    render(`${s.retry ? 'Re-check complete.' : 'Done.'} Found ${s.found}, not found ${s.missed}, errors ${s.errors}. Click Export CSV.`, 'ok');
   }
 
-  async function recoverBlankRun(s) {
-    s.blankRun = 0;
+  async function recoverErrorRun(s) {
+    s.fails = 0;
     s.recoveryId = Date.now();
     setState(s);
-    render('Five blank cases in a row. Waiting for Cookie Cleaner...', 'warn');
+    render(`${MAX_FAILS_IN_A_ROW} lookup errors in a row. Waiting for Cookie Cleaner...`, 'warn');
     const cleared = await new Promise(resolve => {
       function complete(ok) {
         clearTimeout(timer);
@@ -599,12 +621,13 @@
     if (!current?.running || current.recoveryId !== s.recoveryId) return;
     delete current.recoveryId;
     current.running = cleared;
+    if (cleared) current.cleanups = (current.cleanups || 0) + 1;
     setState(current);
     if (!cleared) {
       render('Paused. Cookie Cleaner did not confirm cleanup. Check extension access to fjdefile.phila.gov or clear site cookies manually, then Resume.', 'error');
       return;
     }
-    location.reload();
+    location.href = GM_getValue('pdl_form_url', '') || location.href;
   }
 
   async function tick() {
@@ -621,8 +644,8 @@
           results[cur.caseId] = { caseId: cur.caseId, hearing: cur.hearing, caseType: cur.caseType, plaintiff: cur.caption, error: 'No answer from the court (blank result)', at: Date.now() };
           setResults(results);
           s.errors++; s.index++; s.pending = null; s.tries = 0;
-          s.blankRun = (s.blankRun || 0) + 1;
-          if (s.index < s.queue.length && s.blankRun >= MAX_BLANKS_IN_A_ROW) return recoverBlankRun(s);
+          s.fails = (s.fails || 0) + 1;
+          if (s.index < s.queue.length && s.fails >= MAX_FAILS_IN_A_ROW) return recoverErrorRun(s);
           setState(s);
           if (s.index >= s.queue.length) { finish(); return; }
           cur = s.queue[s.index];
@@ -640,26 +663,29 @@
       render(`Next: ${cur.caseId} in ${(delay / 1000).toFixed(1)}s`);
       await wait(delay);
       const again = getState();
-      if (!again || !again.running) return;
+      if (!again?.running || again.runId !== s.runId) return;
       input.focus();
       input.value = cur.caseId;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
       await wait(rand(150, 400));
       // Remember what was asked, so an answer page at an unexpected address is still read.
+      const active = getState();
+      if (!active?.running || active.runId !== s.runId) return;
       s.pending = cur.caseId;
       setState(s);
       submit.click();
       setTimeout(() => {
         const st = getState();
-        if (st && st.running && st.pending === cur.caseId) location.href = GM_getValue('pdl_form_url', '') || location.href;
+        if (st && st.running && st.runId === s.runId && st.pending === cur.caseId) location.href = GM_getValue('pdl_form_url', '') || location.href;
       }, 25000);
       return;
     }
 
     if (page === 'DOCKET_RESULT' || (page === 'OTHER' && s.pending)) {
       const cur = s.queue[s.index];
-      s.pending = null; s.tries = 0; s.blankRun = 0;
+      if (s.retry && s.pending !== cur.caseId) return goToForm();
+      s.pending = null; s.tries = 0;
       const docket = Core.parseDocketPage(document);
       const results = getResults();
       if (docket.found && docket.caseId === cur.caseId) {
@@ -676,15 +702,11 @@
       let sendNote = '';
       if (docket.found) {
         const sent = await sendUnsent(false);
+        if (getState()?.runId !== s.runId) return;
         sendNote = sent.ok ? ' · on the site' : ' · not sent: ' + sent.error;
       }
       s.index++;
-      if ((s.fails || 0) >= MAX_FAILS_IN_A_ROW) {
-        s.running = false;
-        setState(s);
-        render(`Stopped: ${MAX_FAILS_IN_A_ROW} lookups in a row did not return a docket. The site may be refusing searches; try again later. Last page said: ${docket.message || '(nothing)'}`, 'error');
-        return;
-      }
+      if (s.index < s.queue.length && s.fails >= MAX_FAILS_IN_A_ROW) return recoverErrorRun(s);
       setState(s);
       render(docket.found ? `${cur.caseId}: ${results[cur.caseId].street || 'no address'}${results[cur.caseId].complaintAmount ? ' · $' + results[cur.caseId].complaintAmount.toLocaleString() : ''}${sendNote}` : `${cur.caseId}: ${results[cur.caseId].error}`, docket.found ? 'ok' : 'warn');
       if (s.index >= s.queue.length) { finish(); return; }
