@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Philadelphia Docket Lookup
 // @namespace    http://tampermonkey.net/
-// @version      1.7
+// @version      1.8
 // @description  Looks up each case from a "Civil Court Listings Results" CSV on the Philadelphia civil docket site and exports address, debt and status as a CSV
 // @match        https://fjdefile.phila.gov/efsfjd/*
 // @grant        GM_setValue
@@ -464,7 +464,6 @@
       const unsent = Object.values(results).filter(r => !r.error && !r.sentAt).length;
       body += `<div style="color:#94a3b8;margin-bottom:6px">${doneCount} case(s) looked up so far${unsent ? ' · <span style="color:#fbbf24">' + unsent + ' not on the site yet</span>' : ''}.</div>
         <label style="display:block;margin:4px 0">Court Listings CSV <input id="pdl-file" type="file" accept=".csv" style="width:100%;margin-top:3px"></label>
-        <label style="display:block;margin:4px 0">Filed in or after <input id="pdl-year" type="number" value="${esc(GM_getValue('pdl_year', new Date().getFullYear()))}" style="width:70px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"></label>
         <label style="display:block;margin:4px 0"><input id="pdl-skip" type="checkbox" ${GM_getValue('pdl_skip', true) ? 'checked' : ''}> Skip cases looked up in the last 7 days</label>
         <label style="display:block;margin:4px 0"><input id="pdl-skip-closed" type="checkbox" ${GM_getValue('pdl_skip_closed', true) ? 'checked' : ''}> Skip closed cases</label>
         <label style="display:block;margin:4px 0">Seconds between cases <input id="pdl-min" type="number" value="${esc(GM_getValue('pdl_min', 2))}" style="width:45px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"> to <input id="pdl-max" type="number" value="${esc(GM_getValue('pdl_max', 4))}" style="width:45px;background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:2px 4px"></label>
@@ -513,20 +512,20 @@
     const input = document.getElementById('pdl-file');
     const file = input && input.files && input.files[0];
     if (!file) { render('Choose the Civil Court Listings Results CSV first.', 'error'); return; }
-    const year = parseInt(document.getElementById('pdl-year').value, 10) || 0;
     const skip = document.getElementById('pdl-skip').checked;
     const skipClosed = document.getElementById('pdl-skip-closed').checked;
     GM_setValue('pdl_skip_closed', skipClosed);
     // At least 2 seconds between cases: a person's pace, which the court's reCAPTCHA expects.
     const minS = Math.max(2, parseInt(document.getElementById('pdl-min').value, 10) || 2);
     const maxS = Math.max(minS, parseInt(document.getElementById('pdl-max').value, 10) || 4);
-    GM_setValue('pdl_year', year); GM_setValue('pdl_skip', skip); GM_setValue('pdl_min', minS); GM_setValue('pdl_max', maxS);
+    GM_setValue('pdl_skip', skip); GM_setValue('pdl_min', minS); GM_setValue('pdl_max', maxS);
     let listings;
     try { listings = Core.listingsFromCsv(await file.text()); }
     catch (e) { render(e.message, 'error'); return; }
     const results = getResults();
     const weekAgo = Date.now() - 7 * 86400000;
-    let queue = listings.filter(l => !year || (Core.filedYearFromCaseId(l.caseId) || 0) >= year);
+    // Every case in the file, whatever year it was filed.
+    let queue = listings.slice();
     if (skip) queue = queue.filter(l => !(results[l.caseId] && results[l.caseId].at > weekAgo && !results[l.caseId].error));
     // Closed: the last lookup here said so, or the file is an Export CSV whose Stage says so.
     let closedSkipped = 0;
