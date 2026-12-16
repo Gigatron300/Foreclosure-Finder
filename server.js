@@ -80,16 +80,31 @@ async function phillySheriffByParcel() {
 // Open mortgages and their amounts for every Philadelphia property (scrapers/philly-mortgages.js).
 const PHILLY_MORTGAGES_FILE = path.join(CONFIG.outputDir, 'philadelphia-mortgages.json');
 
-// The houses to look up, most important first: open docket cases (furthest along
-// first), then houses on the Sheriff's mortgage list, then the tax list.
+// The houses to look up, most important first: open docket cases (highest Equity
+// est. first), then houses on the Sheriff's mortgage list, then the tax list.
 async function phillyMortgageTargets() {
   const out = [];
   const data = await readJsonFileSafe(path.join(CONFIG.outputDir, 'philadelphia-pipeline.json'), null);
   const cases = ((data && data.cases) || []).filter(c => c.courtStatus !== 'CLOSED' && c.opa && c.opa.parcel);
-  cases.sort((a, b) => ((b.phl && b.phl.stageNumber) || 0) - ((a.phl && a.phl.stageNumber) || 0));
-  for (const c of cases) out.push({ parcel: String(c.opa.parcel) });
+  // Highest Equity est. first, the same figure the card shows (market value minus the
+  // debt and the other open mortgages read so far); cases without one after those.
+  let snap = null;
+  try { snap = await phillyMortgages.snapshot(PHILLY_MORTGAGES_FILE); } catch (e) {}
+  const equityOf = c => {
+    const p = c.phl || {};
+    const debt = p.judgmentAmount || p.complaintAmount || null;
+    const mv = c.opa.marketValue || null;
+    const m = snap ? phillyMortgages.summarize(snap, c.opa.parcel, { marketValue: mv, complaint: phillyComplaintOf(c) }) : null;
+    if (m && m.equity != null && !p.judgmentAmount) return m.equity;
+    return mv && debt ? mv - debt - ((m && m.otherOpenTotal) || 0) : null;
+  };
+  const ranked = cases.map(c => ({ c, e: equityOf(c) }));
+  ranked.sort((a, b) => (a.e == null) - (b.e == null) || (b.e || 0) - (a.e || 0));
+  for (const { c } of ranked) out.push({ parcel: String(c.opa.parcel) });
+  // Then the Sheriff's lists (no debt known): mortgage list, then tax list, each by market value.
   const store = await phillySheriff.readStore(PHILLY_SHERIFF_FILE);
-  const listed = Object.values(store.listings || {}).filter(r => r.onList && r.parcelNumber);
+  const listed = Object.values(store.listings || {}).filter(r => r.onList && r.parcelNumber)
+    .sort((a, b) => (b.marketValue || 0) - (a.marketValue || 0));
   for (const kind of ['mortgage', 'tax']) for (const r of listed) if (r.saleKind === kind) out.push({ parcel: String(r.parcelNumber) });
   return out;
 }
